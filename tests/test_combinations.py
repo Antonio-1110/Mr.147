@@ -73,3 +73,16 @@ def test_motion_frames_end_where_the_shot_ends(pool_physics):
     assert frames[0]["9"] == pytest.approx(NINE)
     assert "9" not in frames[-1]  # potted
     assert frames[-1]["white"] == pytest.approx(result.final_table.positions["white"])
+
+
+def test_push_out_rolls_the_cue_ball_to_a_spot_with_a_pot(pool_physics):
+    # The 1 is hidden behind the 5 and the 6: no pot from here.
+    table = TableState({"white": (-0.9, 0.003), "1": (0.5, -0.002), "5": (0.0, 0.001), "6": (0.004, 0.061), "7": (-0.003, -0.06)})
+    game = NineBallGame(on_table={1, 5, 6, 7, 9} - {9}, is_break=False, push_out_available=True)
+    planner = ShotPlanner(pool_physics, QUICK)
+    goal = nine_ball_goal(game)
+    plan = planner.plan_push_out(table, goal)
+    assert plan is not None and plan.push_out
+    result = pool_physics.simulate(table, plan.shot)
+    assert not result.cue_ball_hits and not result.potted_ball_ids
+    assert planner.plan_for(result.final_table, goal) is not None  # now there is a pot

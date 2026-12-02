@@ -72,6 +72,11 @@ class Timeline:
             def __getattr__(self, name):
                 return getattr(planner, name)
 
+            def plan_push_out(self, table, goal):
+                plan = planner.plan_push_out(table, goal)
+                timeline._on_plan(table, plan)
+                return plan
+
             def plan_for(self, table, goal):
                 plan = planner.plan_for(table, goal)
                 timeline._on_plan(table, plan)
@@ -177,6 +182,14 @@ class Timeline:
         self._pending_plan = plan
         if plan is None:
             self.events.append(Event("plan", {"none": True}))
+            return
+        if plan.push_out:
+            self.events.append(Event("plan", {
+                "what": "Push out: nothing to pot after the break, so roll the cue ball to a spot that has one",
+                "target": None, "onto": None, "pocket": None, "chance": 1.0,
+                "next": round(plan.position_quality, 2), "speed": round(plan.shot.speed, 2), "spin": "centre",
+                "path": [_xy(p) for p in plan.cue_ball_path], "stop": _xy(plan.cue_ball_stops_at), "push_out": True,
+            }))
             return
         pocket = self.physics.pockets[plan.pocket]
         target = describe(number_of(plan.target), self.ball_set)

@@ -186,7 +186,7 @@ function render(step, i, showPlan) {
   if (showPlan && step.plan && !step.plan.none) {
     const p = step.plan, start = framePositions(step, 0);
     cx.lineWidth = 3; cx.strokeStyle = css("--accent");
-    const ball = start[p.onto || p.target]; if (ball) line(ball, p.pocket);
+    const ball = p.pocket && start[p.onto || p.target]; if (ball) line(ball, p.pocket);
     if (p.onto && start[p.target]) line(start[p.target], start[p.onto]);
     cx.strokeStyle = "rgba(255,255,255,0.9)"; cx.setLineDash([10, 8]); poly(p.path); cx.setLineDash([]);
     cx.strokeStyle = "rgba(255,255,255,0.9)"; cx.lineWidth = 1.5;
@@ -244,7 +244,9 @@ function showText(s) {
   document.getElementById("caption").textContent = `${s.n === 0 ? "Break" : "Shot " + (s.n + 1)}: ${stepTitle(s)}`;
   const f = [];
   if (s.places.length) f.push(["Placed by hand", s.places.map(p => nameOf(p.ball)).join(", ")]);
-  if (s.plan && !s.plan.none) {
+  if (s.plan && s.plan.push_out) {
+    f.push(["Cue speed", s.plan.speed.toFixed(1) + " m/s"]);
+  } else if (s.plan && !s.plan.none) {
     f.push(["Robot's odds it goes in", Math.round(100 * s.plan.chance) + "%"]);
     f.push(["Next ball left on", Math.round(100 * s.plan.next) + "%"]);
     f.push(["Cue speed", s.plan.speed.toFixed(1) + " m/s"]);

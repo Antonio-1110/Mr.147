@@ -110,6 +110,7 @@ class PlannedShot:
     chance_break_continues: float = 1.0  # of the replays that went in: share that left a next ball to pot
     splits_the_pack: bool = False  # the cue ball runs into tied-up balls after the pot
     combination_onto: str | None = None  # a combination: `target` is hit first and pots this ball
+    push_out: bool = False  # 9-ball push out: just roll the cue ball to a better spot
 
     @property
     def potted_ball(self) -> str:
@@ -224,6 +225,35 @@ class ShotPlanner:
             confirmed = tuple(p for p, _ in tested)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
         return tested[0][0] if tested else None
+
+    def plan_push_out(self, table: TableState, goal: ShotGoal) -> PlannedShot | None:
+        """9-ball push out: roll the cue ball, touching nothing, to where the ball on is easiest.
+
+        Tries directions all round and a few soft speeds; keeps the spot with the
+        easiest pot of a target ball, if there is one.
+        """
+        cue = self.physics.table.cue_ball
+        best, best_ease = None, 0.0
+        for k in range(24):
+            for speed in (0.5, 0.8, 1.2, 1.7):
+                shot = Shot(15.0 * k + 0.37, speed)  # off the exact axes: pooltool's solver can fail there
+                try:
+                    result = self.physics.simulate(table, shot)
+                except ValueError:  # a rare numerical failure inside pooltool: skip this one
+                    continue
+                if result.potted_ball_ids or result.cue_ball_hits or cue not in result.final_table.positions:
+                    continue
+                ease = pot_geometry.next_pot_ease(result.final_table, goal.targets, self.physics.pockets,
+                                                  self.physics.table)
+                if ease > best_ease:
+                    best, best_ease = (shot, result), ease
+        if best is None:
+            return None
+        shot, result = best
+        stop = result.final_table.positions[cue]
+        return PlannedShot(shot=shot, target=cue, pocket=0, chance_of_potting=1.0, position_quality=best_ease,
+                           score=best_ease, cue_ball_stops_at=stop, cue_ball_path=result.cue_ball_path,
+                           predicted_table=result.final_table, push_out=True)
 
     def _check_next_shot(self, plan: "PlannedShot", c: "_Candidate", goal: ShotGoal) -> "PlannedShot":
         next_targets = goal.next_targets(c.result, c.table_after)

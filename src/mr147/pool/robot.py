@@ -116,6 +116,8 @@ class PoolRobot:
             self.hand.place_ball("white", spot)
         else:
             plan = self.planner.plan_for(table, goal)
+            if plan is None and getattr(self.game, "push_out_available", False):
+                return self._push_out(goal)
             if plan is None:
                 return "no pot from here"
             if self.line_up:
@@ -133,6 +135,29 @@ class PoolRobot:
         return self._after_shot(
             first_ball_hit=number_of(plan.target), aimed_pocket=plan.pocket, is_break=False, meant_to_pot=plan.potted_ball
         )
+
+    def _push_out(self, goal) -> str | None:
+        """Right after the break, with nothing to pot: roll the cue ball to a spot that has a pot."""
+        plan = self.planner.plan_push_out(self.memory.table, goal)
+        if plan is None:
+            return "no pot from here, and no push out that leaves one"
+        log.info("shot %d: push out (no pot after the break): roll the cue ball to (%.2f, %.2f)",
+                 self.shots + 1, *plan.cue_ball_stops_at)
+        self.cue_arm.play(plan.shot)
+        self.shots += 1
+        check = self._look(first=False)
+        potted = [number_of(str(name)) for name, n in check.potted.items() for _ in range(n)]
+        if "white" not in check.table.positions:
+            potted.append(CUE_BALL)
+        self.game.push_out(ShotOutcome(first_ball_hit=None, potted=tuple(potted)))
+        for ball in self.game.respot:
+            spot = respot_position(list(self.memory.table.positions.values()))
+            self.hand.place_ball(ball_id(ball), spot)
+            self._look(first=False)
+        self.balls_potted += len([b for b in potted if b not in (CUE_BALL,) + self.game.respot])
+        if self.game.last_foul:
+            return f"foul: {self.game.last_foul}"
+        return None
 
     def _line_up(self, plan, goal):
         """Look closely at the balls this shot depends on, then plan again from there."""
