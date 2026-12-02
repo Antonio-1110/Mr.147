@@ -36,6 +36,15 @@ class PotOption:
     aim_direction_deg: float  # cue ball towards the ghost ball
     cut_angle_deg: float  # 0 = dead straight
     ease: float  # 0..1, higher is easier
+    # Combination shots: the cue ball hits `target`, which knocks `combination_onto`
+    # into the pocket. None for an ordinary pot.
+    combination_onto: str | None = None
+    target_heads_to: Position | None = None  # where `target` must go (the combination's ghost ball)
+
+    @property
+    def potted_ball(self) -> str:
+        """The ball that should drop."""
+        return self.combination_onto or self.target
 
 
 # ---- small geometry helpers ----------------------------------------------------------
@@ -153,6 +162,71 @@ def all_pot_options(
             option = pot_option(table, target, pocket_index, pocket, game)
             if option is not None:
                 options.append(option)
+    options.sort(key=lambda option: option.ease, reverse=True)
+    return options
+
+
+# Combinations are harder than they look on paper: two contacts, each with its own error.
+MAX_COMBINATION_CUT_DEG = 40.0  # first ball onto the second
+MAX_COMBINATION_GAP = 0.9  # metres the first ball may travel before it reaches the second
+COMBINATION_PENALTY = 0.5
+
+
+def combination_option(
+    table: TableState, first: str, second: str, pocket_index: int, pocket: Position, game: GameTable = SNOOKER_TABLE
+) -> PotOption | None:
+    """Hit `first`, which sends `second` into this pocket. None if it doesn't look playable."""
+    cue_ball = table.positions[game.cue_ball]
+    a, b = table.positions[first], table.positions[second]
+    d = game.ball_diameter
+    if not _can_enter_pocket(b, pocket, game):
+        return None
+    ghost_b = ghost_ball_position(b, pocket, d)  # where `first` must be when it touches `second`
+    if distance(a, ghost_b) > MAX_COMBINATION_GAP or distance(a, ghost_b) < 1e-6:
+        return None
+    cut_b = abs(angle_between_deg(direction_deg(a, ghost_b), direction_deg(b, pocket)))
+    if cut_b > MAX_COMBINATION_CUT_DEG:
+        return None
+    ghost_a = ghost_ball_position(a, ghost_b, d)  # where the cue ball must be when it touches `first`
+    aim = direction_deg(cue_ball, ghost_a)
+    cut_a = abs(angle_between_deg(aim, direction_deg(a, ghost_b)))
+    if cut_a > MAX_CUT_ANGLE_DEG - 20:
+        return None
+    others = table.positions_except(game.cue_ball, first, second)
+    if not path_is_clear(b, pocket, others + [a], d):
+        return None
+    if not path_is_clear(a, ghost_b, others, d):
+        return None
+    if not path_is_clear(cue_ball, ghost_a, others + [b], d):
+        return None
+    travel = distance(cue_ball, ghost_a) + distance(a, ghost_b)
+    ease = (
+        COMBINATION_PENALTY
+        * math.cos(math.radians(cut_a)) ** 1.5
+        * math.cos(math.radians(cut_b)) ** 2
+        / (1.0 + 0.5 * travel + 1.0 * distance(b, pocket))
+    )
+    if _cue_ball_near_cushion(cue_ball, game):
+        ease *= 0.6
+    return PotOption(first, pocket_index, aim, cut_a, ease, combination_onto=second, target_heads_to=ghost_b)
+
+
+def all_combination_options(
+    table: TableState, firsts: Iterable[str], onto: Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE
+) -> list[PotOption]:
+    """Every sensible combination: hit one of `firsts`, pot one of `onto`. Easiest first."""
+    onto = [b for b in onto if b in table.positions]
+    options = []
+    for first in firsts:
+        if first not in table.positions:
+            continue
+        for second in onto:
+            if second == first:
+                continue
+            for pocket_index, pocket in enumerate(pockets):
+                option = combination_option(table, first, second, pocket_index, pocket, game)
+                if option is not None:
+                    options.append(option)
     options.sort(key=lambda option: option.ease, reverse=True)
     return options
 

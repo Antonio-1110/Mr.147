@@ -80,7 +80,7 @@ class TableMemory:
         the first look, when anything is possible.
         """
         if self.table is None:
-            return None
+            return list(self.balls.full_set.elements()) if self.balls.start_known else None
         counts = Counter({str(k): v for k, v in self.table.count_by_colour().items()})
         for name in self.balls.spots:  # respotted colours can come back
             if name != self.balls.many:

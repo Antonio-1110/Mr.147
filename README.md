@@ -206,6 +206,29 @@ Pool:
     uv run python -m mr147.pool.play --game nine --seed 0 --racks 5
     uv run python -m mr147.pool.play --game eight --seed 0 --perfect-hardware
 
+**The whole robot, start to finish (9-ball).** Everything except the real arm:
+the head camera looks at the simulated table (no camera above it), vision works
+out where the balls are, the planner picks the shot, the simulated arm plays it
+(with aim and speed error), and the robot looks again, until the 9 drops or a
+shot fails. `--replay` writes a page that plays the rack back: the table from
+above with the balls rolling, and the camera pictures the robot took before each shot.
+
+    uv run python -m mr147.pool.play --seed 0 --camera rendered --replay outputs/rack0.html
+    uv run python -m mr147.pool.play --seed 0 --camera models/pool.pt --reader models/pool-reader.pt --replay outputs/rack0.html
+
+| Step | What the robot does | Code |
+|---|---|---|
+| Look | walks to a spot by the rail, looks, walks round to the other side, looks again; pockets pin down where the camera is | `pool/eyes.py`, `vision/camera_vision.py` |
+| Check | table memory checks the balls add up; if a ball it meant to pot is missing, it walks over to check that pocket | `table_memory/`, `pool/robot.py` |
+| Decide | lowest ball first; tries direct pots and combinations (lowest ball into another, best of all the 9); picks the one most likely to go in **and** leave a next shot | `shot_planner/`, `pool/shot_goals.py` |
+| Break | tries cue-ball spots, aims and speeds on many slightly different racks, with the arm's own error | `pool/break_shot.py` |
+| Shoot | simulated arm plays it in pooltool | `pool/simulated_table.py` |
+
+`--camera rendered` uses a stand-in ball finder that reads the renderer's boxes;
+`--camera models/pool.pt` uses your trained finder. The ball set is "modern" by
+default (`--ball-set traditional` for the other). With the head camera the planner
+is told vision is about 2.5 mm off (what it measures in simulation).
+
 **See what it was thinking.** Add `--show-plans outputs/plans.html` to either
 command and open the page in a browser. For every shot it shows the table from
 above, every shot that potted the ball (faint), the finalists with their odds

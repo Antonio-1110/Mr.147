@@ -88,6 +88,32 @@ class PhysicsSimulator:
 
     def simulate(self, table: TableState, shot: Shot) -> ShotResult:
         """Play `shot` on `table` and let every ball come to rest."""
+        system = self._run(table, shot)
+        return self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
+
+    def simulate_motion(self, table: TableState, shot: Shot, fps: float = 30.0) -> tuple[ShotResult, list[dict[str, Position]]]:
+        """Like simulate(), plus where every ball is at each moment (for animations).
+
+        Returns the result and one {ball id: position} per frame, `fps` frames a
+        second, from the strike until everything stops. A potted ball drops out of
+        the frames once it is in the pocket.
+        """
+        system = self._run(table, shot)
+        result = self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
+        moving = pt.continuize(system, dt=1.0 / fps, inplace=False)
+        histories = {ball_id: ball.history_cts.states for ball_id, ball in moving.balls.items()}
+        n = max(len(h) for h in histories.values())
+        frames = []
+        for i in range(n):
+            frame = {}
+            for ball_id, states in histories.items():
+                state = states[min(i, len(states) - 1)]
+                if state.s != pt.constants.pocketed:
+                    frame[ball_id] = self.from_pooltool_position(state.rvw[0])
+            frames.append(frame)
+        return result, frames
+
+    def _run(self, table: TableState, shot: Shot) -> "pt.System":
         balls = {
             ball_id: pt.Ball.create(ball_id, xy=self.to_pooltool_position(position), **self._ball_params)
             for ball_id, position in table.positions.items()
@@ -102,7 +128,7 @@ class PhysicsSimulator:
         )
         system = pt.System(cue=cue, table=self.pooltool_table, balls=balls)
         pt.simulate(system, inplace=True)
-        return self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
+        return system
 
     def _read_result(self, system: pt.System, cue_ball_start: Position) -> ShotResult:
         cue_id = self.table.cue_ball

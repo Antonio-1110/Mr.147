@@ -30,6 +30,7 @@ from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import FOOT_SPOT, HEAD_STRING_X, Position, distance
 from mr147.shot_planner import pot_geometry
+from mr147.shot_planner.uncertainty import CueArmError
 from mr147.table_memory.table_state import TableState
 
 
@@ -37,10 +38,10 @@ from mr147.table_memory.table_state import TableState
 class BreakSettings:
     cue_x: float = HEAD_STRING_X - 0.03  # just behind the head string
     cue_ys: tuple[float, ...] = (-0.45, -0.25, 0.0, 0.25, 0.45)  # across the table (the rail is at +-0.6)
-    speeds: tuple[float, ...] = (7.0, 9.0)  # metres per second
+    speeds: tuple[float, ...] = (8.0, 10.0)  # metres per second
     aim_offsets: tuple[float, ...] = (-0.4, 0.0, 0.4)  # where on the head ball, in ball radii (0 = full)
-    height: float = -0.1  # a touch of screw keeps the cue ball near the middle
-    racks: int = 8  # racks each candidate is tried on
+    height: float = 0.0  # centre ball (tested: a touch of screw scratched more often)
+    racks: int = 12  # racks each candidate is tried on
     confirm_top: int = 3
     confirm_racks: int = 20
     rack_gap: float = 0.0005  # metres: how imperfect a rack is (largest gap between balls)
@@ -68,14 +69,19 @@ def _legal_targets(game_state) -> frozenset[int]:
 
 
 class BreakPlanner:
-    def __init__(self, physics: PhysicsSimulator, game: str = "nine", settings: BreakSettings | None = None):
+    def __init__(self, physics: PhysicsSimulator, game: str = "nine", settings: BreakSettings | None = None,
+                 cue_arm: CueArmError | None = None):
         self.physics = physics
         self.game = game
         self.settings = settings or BreakSettings()
+        # The arm's own error, added to every test break. Without it the planner picked
+        # breaks that only work when struck perfectly (rated 90%, really about 50%).
+        self.cue_arm = cue_arm
 
     def plan(self, rng: random.Random | None = None) -> BreakPlan:
         s = self.settings
         rng = rng or random.Random(0)
+        self._arm_rng = random.Random(rng.random())
         racks = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.racks)]
 
         tried = []
@@ -105,7 +111,10 @@ class BreakPlanner:
         leaves = 0
         for rack in racks:
             table = rack.with_ball_at("white", cue_ball)
-            result = self.physics.simulate(table, shot)
+            played = shot
+            if self.cue_arm is not None:
+                played = self.cue_arm.add_to(shot, getattr(self, "_arm_rng", random.Random(0)))
+            result = self.physics.simulate(table, played)
             game = _new_game(self.game)
             game.play(outcome_of(result))
             if game.last_foul is not None or not result.potted_ball_ids:

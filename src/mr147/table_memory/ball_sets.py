@@ -11,7 +11,7 @@ Ball names are the ones in the vision contract (mr147.interfaces.vision).
 
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from mr147.pool import table as pool_table
 from mr147.snooker import table as snooker_table
@@ -29,6 +29,9 @@ class BallSet:
     cue_ball: str = "white"
     many: str | None = None  # the one name more than one ball can share ("red" in snooker)
     spots: Mapping[str, Position] = field(default_factory=dict)  # where respotted balls go
+    # True when the game says exactly which balls start on the table (9-ball: 1 to 9),
+    # so vision never names a ball that isn't in the game, even on the first look.
+    start_known: bool = False
 
     def most_allowed(self, name: str) -> int:
         """How many balls with this name can be on the table at once."""
@@ -55,5 +58,8 @@ POOL_BALLS = BallSet(
     ball_diameter=pool_table.BALL_DIAMETER,
     is_on_table=pool_table.is_on_table,
 )
+
+# 9-ball uses only balls 1 to 9, all racked at the start.
+NINE_BALL_BALLS = replace(POOL_BALLS, full_set=Counter({str(n): 1 for n in range(1, 10)}), start_known=True)
 
 BALL_SETS = {b.game: b for b in (SNOOKER_BALLS, POOL_BALLS)}

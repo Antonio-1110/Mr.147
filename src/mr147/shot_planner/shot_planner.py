@@ -52,6 +52,9 @@ from mr147.table_memory.table_state import TableState
 @dataclass
 class PlannerSettings:
     pot_options_to_try: int = 6  # how many (ball, pocket) pairs to simulate
+    # Combination shots (only for games whose ShotGoal asks for them): this many of
+    # the easiest-looking ones are simulated alongside the ordinary pots.
+    combinations_to_try: int = 3
     speeds: tuple[float, ...] = (0.8, 1.3, 2.0, 3.0)  # metres per second
     heights: tuple[float, ...] = (-0.5, -0.25, 0.0, 0.25, 0.5)  # screw ... follow
     sides: tuple[float, ...] = (0.0,)  # side spin (off by default)
@@ -101,6 +104,11 @@ class PlannedShot:
     table_openness: float = 1.0  # 0..1, how open the table is afterwards (average over the stress test)
     chance_break_continues: float = 1.0  # of the replays that went in: share that left a next ball to pot
     splits_the_pack: bool = False  # the cue ball runs into tied-up balls after the pot
+    combination_onto: str | None = None  # a combination: `target` is hit first and pots this ball
+
+    @property
+    def potted_ball(self) -> str:
+        return self.combination_onto or self.target
 
 
 @dataclass(frozen=True)
@@ -184,6 +192,11 @@ class ShotPlanner:
 
         pots = pot_geometry.all_pot_options(table, goal.targets, self.physics.pockets, self.physics.table)
         pots = pots[: self.settings.pot_options_to_try]
+        if goal.combination_onto is not None and self.settings.combinations_to_try:
+            combos = pot_geometry.all_combination_options(
+                table, goal.targets, goal.combination_onto(table), self.physics.pockets, self.physics.table
+            )
+            pots += combos[: self.settings.combinations_to_try]
 
         candidates = self._shots_that_pot(table, pots, goal)
         if openness_now < self.settings.tied_up_below and self._tied_up:
@@ -272,7 +285,8 @@ class ShotPlanner:
         the target entirely.
         """
         object_ball = table.positions[pot.target]
-        wanted = pot_geometry.direction_deg(object_ball, self.physics.pockets[pot.pocket])
+        heads_to = pot.target_heads_to or self.physics.pockets[pot.pocket]
+        wanted = pot_geometry.direction_deg(object_ball, heads_to)
 
         tried_directions: list[float] = []
         errors: list[float] = []
@@ -303,7 +317,7 @@ class ShotPlanner:
         result = self.physics.simulate(table, shot)
         if not goal.is_success(result, pot.pocket):
             return None
-        if pot.target not in result.potted_ball_ids:
+        if pot.potted_ball not in result.potted_ball_ids:
             return None  # a fluke on another ball: legal, but not the shot we are planning
 
         table_after = goal.respot(result.final_table, result)
@@ -327,10 +341,10 @@ class ShotPlanner:
         """
         w = self._openness_weight
         by_position = sorted(candidates, key=lambda c: c.position_value(w), reverse=True)
-        picked: dict[tuple[str, int, bool], int] = {}
+        picked: dict[tuple, int] = {}
         finalists = []
         for candidate in by_position:
-            key = (candidate.pot.target, candidate.pot.pocket, candidate.splits)
+            key = (candidate.pot.target, candidate.pot.combination_onto, candidate.pot.pocket, candidate.splits)
             limit = (
                 self.settings.split_finalists_per_pot_option
                 if candidate.splits
@@ -401,5 +415,6 @@ class ShotPlanner:
             table_openness=openness,
             chance_break_continues=carries_on,
             splits_the_pack=candidate.splits,
+            combination_onto=candidate.pot.combination_onto,
         )
 

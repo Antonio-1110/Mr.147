@@ -5,6 +5,17 @@
     uv run python -m mr147.pool.play --racks 10          # summary over 10 racks
     uv run python -m mr147.pool.play --seed 0 --show-plans outputs/pool-plans.html
                                     # a web page with every shot considered, rack by rack
+
+The whole robot, seeing like a person (head camera, no camera above the table), with a
+replay page of the rack (table from above + what the camera saw, shot by shot):
+
+    uv run python -m mr147.pool.play --seed 0 --camera rendered --replay outputs/rack0.html
+    uv run python -m mr147.pool.play --seed 0 --camera models/pool.pt --reader models/pool-reader.pt --replay outputs/rack0.html
+
+--camera simple    (default) balls reported straight from the simulator, a little off
+--camera rendered  the head camera renders the table, a stand-in finder reads the boxes,
+                   and the real vision code works out where the balls are
+--camera FILE.pt   the same with your trained YOLO finder (needs `uv sync --extra train`)
 """
 
 import argparse
@@ -29,9 +40,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--racks", type=int, default=1, help="play this many racks and print a summary")
     parser.add_argument("--aim-error-deg", type=float, default=0.03, help="cue arm aim error (1 sd)")
     parser.add_argument("--speed-error-pct", type=float, default=2.0, help="cue arm speed error (1 sd)")
-    parser.add_argument("--camera-error-mm", type=float, default=0.5, help="ball position error (1 sd)")
+    parser.add_argument("--camera-error-mm", type=float, default=None,
+                        help="ball position error (1 sd); default 0.5 for the simple camera, 2.5 for the head camera "
+                             "(what the head camera really gets in simulation), so the planner allows for it")
     parser.add_argument("--perfect-hardware", action="store_true", help="no arm or camera error at all")
     parser.add_argument("--quick", action="store_true", help="smaller search: faster but weaker")
+    parser.add_argument("--camera", default="simple", help="simple, rendered, or a YOLO finder (.pt)")
+    parser.add_argument("--reader", help="close-up number reader (.pt), with --camera FILE.pt")
+    parser.add_argument("--ball-set", choices=("modern", "traditional"), default="modern", help="the hall's ball colours")
+    parser.add_argument("--replay", type=Path, help="write a replay page of the rack (.html; one per rack with --racks)")
+    parser.add_argument("--combinations", action=argparse.BooleanOptionalAction, default=True,
+                        help="9-ball: also plan combination shots (default on)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -41,11 +60,13 @@ def main(argv: list[str] | None = None) -> None:
         arm, camera_m = None, 0.0
     else:
         arm = CueArmError(direction_deg=args.aim_error_deg, speed_fraction=args.speed_error_pct / 100, tip_offset=0.01)
-        camera_m = args.camera_error_mm / 1000
+        camera_mm = args.camera_error_mm if args.camera_error_mm is not None else (0.5 if args.camera == "simple" else 2.5)
+        camera_m = camera_mm / 1000
 
     physics = PhysicsSimulator(POOL_TABLE)
     rack = nine_ball_rack if args.game == "nine" else eight_ball_rack
     results = []
+    renderer = None
     for seed in range(args.seed, args.seed + args.racks):
         settings = PlannerSettings(
             uncertainty=Uncertainty(cue_arm=arm or CueArmError(0, 0, 0), camera_error_m=camera_m), random_seed=seed
@@ -53,17 +74,37 @@ def main(argv: list[str] | None = None) -> None:
         if args.quick:
             settings.pot_options_to_try, settings.speeds, settings.heights = 3, (1.0, 2.0), (-0.4, 0.0, 0.4)
             settings.stress_test_replays = 8
+        if not args.combinations:
+            settings.combinations_to_try = 0
         table = SimulatedPoolTable(
             rack(random.Random(seed)), physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed
         )
         planner, cue_arm, recorder = ShotPlanner(physics, settings), table, None
+        vision, hand = table, table
+        if args.camera != "simple":
+            from mr147.pool.eyes import robot_eyes
+
+            if renderer is None:  # one 3D renderer for all racks (Panda3D allows only one)
+                from mr147.vision.scene import Renderer
+
+                renderer = Renderer(1280, 720, seed=seed)
+            vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer)
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 
             name = "9-ball" if args.game == "nine" else "8-ball"
             recorder = PlanRecorder(physics, f"{name}, rack {seed}")
             planner, cue_arm = recorder.watch_planner(planner), recorder.watch_cue_arm(table)
-        robot = PoolRobot(table, cue_arm, table, planner, args.game, BreakPlanner(physics, args.game))
+        timeline = None
+        if args.replay:
+            from mr147.pool.replay import Timeline
+
+            name = "9-ball" if args.game == "nine" else "8-ball"
+            camera = "head camera" if args.camera != "simple" else "simple camera"
+            timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
+            planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
+            cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
+        robot = PoolRobot(vision, cue_arm, hand, planner, args.game, BreakPlanner(physics, args.game, cue_arm=arm))
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))
@@ -73,6 +114,16 @@ def main(argv: list[str] | None = None) -> None:
                 if args.racks > 1:
                     page = page.with_name(f"{page.stem}-rack{seed}{page.suffix or '.html'}")
                 print(f"shot plans: {recorder.write(page)}")
+        nine_left = "9" in table.true_table.positions if args.game == "nine" else False
+        if report.won and nine_left:  # never let a vision mistake pass as a cleared rack
+            report.won, report.note = False, "robot thought the 9 dropped, but it is still on the table"
+        if timeline is not None:
+            page = args.replay
+            if args.racks > 1:
+                page = page.with_name(f"{page.stem}-rack{seed}{page.suffix or '.html'}")
+            summary = (f"Cleared: {report.balls_potted} balls in {report.shots} shots" if report.won
+                       else f"Stopped after {report.balls_potted} balls in {report.shots} shots ({report.note})")
+            print(f"replay: {timeline.write(page, summary)}")
         results.append(report)
         print(
             f"rack {seed}: {'CLEARED' if report.won else 'stopped'}  {report.balls_potted} balls in "

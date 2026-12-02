@@ -56,9 +56,18 @@ POOL_TABLE = GameTable(
 
 
 def is_on_table(position: Position, slack: float = 0.0) -> bool:
-    """Could a ball centre be at this position? `slack` allows for measurement error."""
+    """Could a ball centre be at this position? `slack` allows for measurement error.
+
+    A ball hanging in a pocket's jaws sticks out past the cushion line, but it is
+    still on the table.
+    """
     x, y = position
-    return abs(x) <= TABLE_LENGTH / 2 - BALL_RADIUS + slack and abs(y) <= TABLE_WIDTH / 2 - BALL_RADIUS + slack
+    if abs(x) <= TABLE_LENGTH / 2 - BALL_RADIUS + slack and abs(y) <= TABLE_WIDTH / 2 - BALL_RADIUS + slack:
+        return True
+    return any(
+        distance(position, pocket) <= radius + BALL_RADIUS + slack
+        for pocket, radius in zip(POCKETS, (CORNER_POCKET_RADIUS,) * 4 + (MIDDLE_POCKET_RADIUS,) * 2)
+    ) and abs(x) <= TABLE_LENGTH / 2 + slack and abs(y) <= TABLE_WIDTH / 2 + MIDDLE_POCKET_SET_BACK + slack
 
 
 def is_behind_head_string(position: Position) -> bool:
