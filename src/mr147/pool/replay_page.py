@@ -34,6 +34,7 @@ header p { margin: 4px 0 0; color: var(--muted); max-width: 70ch }
 .label { font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px }
 canvas { display: block; width: 100%; height: auto; border-radius: 6px }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px }
+a { color: var(--accent); font-weight: 500 }
 button, select { font: 500 14px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer }
 button:hover { border-color: var(--accent) } button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent) }
