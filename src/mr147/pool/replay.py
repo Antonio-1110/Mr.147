@@ -152,6 +152,9 @@ class Timeline:
         if log is not None and log.turns:
             records = log.turns[-1] if new_turn else log.turns[-1][-1:]
             data["pictures"] = [self._picture(r) for r in records]
+            if reasons == ["lining up the shot"]:
+                for p in data["pictures"]:
+                    p["why"] = "line up"
         self.events.append(Event("look", data))
 
     @staticmethod

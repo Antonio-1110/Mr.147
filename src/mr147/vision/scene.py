@@ -577,6 +577,19 @@ class Renderer:
         self.scene.setShaderInput("env_gloss", LVecBase4f(0, 0, 0, 0))  # only balls mirror (set per ball)
         self.scene.setShaderInput("env_sky", LVecBase4f(*(float(c) for c in look.sky_rgb), 1))
 
+    def move_balls(self, positions: list[tuple[float, float] | None]) -> None:
+        """Move the balls of the last build() (same order) without rebuilding the room.
+
+        None hides a ball (potted). Much cheaper than build(), and build() leaks a little
+        GPU memory for every lamp's shadow buffer, which adds up over a game of looks.
+        """
+        for n, xy in zip(self.ball_np, positions):
+            if xy is None:
+                n.hide()
+            else:
+                n.show()
+                n.setPos(xy[0], xy[1], self.spec.ball_r)
+
     def _markings(self, spec: TableSpec, add) -> None:
         L, Wd = spec.length, spec.width
 

@@ -60,6 +60,7 @@ class PoolRobot:
         game: str = "nine",  # "nine" or "eight"
         break_planner: BreakPlanner | None = None,
         better_views_before_giving_up: int = 3,
+        line_up: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -70,6 +71,10 @@ class PoolRobot:
             planner.physics, game, cue_arm=planner.settings.uncertainty.cue_arm
         )
         self.better_views_before_giving_up = better_views_before_giving_up
+        # Like a player getting down on the shot: before playing, take a closer look at the
+        # cue ball and the balls the shot depends on, then plan again on the better positions.
+        # Worth it with a real camera (closer looks are sharper); pointless with the simple one.
+        self.line_up = line_up
         self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
         self.game = NineBallGame() if game == "nine" else EightBallGame()
         self.balls_potted = 0
@@ -113,6 +118,8 @@ class PoolRobot:
             plan = self.planner.plan_for(table, goal)
             if plan is None:
                 return "no pot from here"
+            if self.line_up:
+                plan = self._line_up(plan, goal) or plan
 
         what = describe(number_of(plan.target))
         if plan.combination_onto:
@@ -126,6 +133,17 @@ class PoolRobot:
         return self._after_shot(
             first_ball_hit=number_of(plan.target), aimed_pocket=plan.pocket, is_break=False, meant_to_pot=plan.potted_ball
         )
+
+    def _line_up(self, plan, goal):
+        """Look closely at the balls this shot depends on, then plan again from there."""
+        table = self.memory.table
+        balls = ["white", plan.target] + ([plan.combination_onto] if plan.combination_onto else [])
+        spots = tuple(table.positions[b] for b in balls if b in table.positions)
+        frame = self.vision.request_better_view(
+            ViewRequest(("lining up the shot",), spots, tuple(self.memory.in_play() or ()))
+        )
+        refined = self.memory.refine(frame)
+        return self.planner.plan_for(refined, goal)
 
     def _after_shot(self, first_ball_hit: int | None, aimed_pocket: int | None, is_break: bool,
                     meant_to_pot: str | None = None) -> str | None:

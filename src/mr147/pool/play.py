@@ -104,7 +104,8 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        robot = PoolRobot(vision, cue_arm, hand, planner, args.game, BreakPlanner(physics, args.game, cue_arm=arm))
+        robot = PoolRobot(vision, cue_arm, hand, planner, args.game, BreakPlanner(physics, args.game, cue_arm=arm),
+                          line_up=args.camera != "simple")
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))
