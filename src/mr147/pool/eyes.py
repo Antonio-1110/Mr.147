@@ -54,13 +54,17 @@ class WalkingEyes:
         self.picture_width = picture_width
         self.log = EyesLog()
         self._last_seen: list[tuple[float, float]] = []
+        self._last_cue: tuple[float, float] | None = None
 
     def observe(self, in_play: Sequence[str] | None = None) -> DetectionFrame:
-        from mr147.vision.camera_vision import choose_view
-
+        # Stand behind one end of the table, at full height: from there 4 or more pockets
+        # are always in view, so the camera position can be pinned down. (A spot picked
+        # only to be near the balls sometimes saw 2 pockets, and every ball came out
+        # several centimetres off.) Then CameraVision walks round to the other end.
         pose = self.start_pose
-        if self._last_seen:
-            pose = choose_view(self._last_seen, [], self.vision.spec, self.vision.settings)
+        cue = self._last_cue
+        if cue is not None and cue[0] > 0:  # walk to the end nearer the cue ball, like a player
+            pose = _walk_round_pose(pose)
         self.camera.move_to(pose)
         frame = self.vision.observe(in_play)
         self._record(new_turn=True)
@@ -81,6 +85,8 @@ class WalkingEyes:
         frame = self.vision.last_look.frame
         self.log.frames.append(frame)
         self._last_seen = [d.position for d in frame.detections] or self._last_seen
+        cue = [d.position for d in frame.detections if str(d.colour) == "white"]
+        self._last_cue = cue[0] if cue else self._last_cue
 
     def _record_look(self, look, why: str) -> LookRecord:
         image = look.image
@@ -94,6 +100,16 @@ class WalkingEyes:
         eye = tuple(float(v) for v in look.pose_fit.camera.position)
         return LookRecord(image if self.keep_pictures else np.zeros((1, 1, 3), np.uint8), boxes, eye,
                           int(look.pose_fit.landmarks_used), why)
+
+
+def _walk_round_pose(pose):
+    """The same spot at the other end of the table (turned half way round the centre)."""
+    from mr147.vision.scene import CameraPose
+
+    def turn(p):
+        return (-p[0], -p[1], p[2])
+
+    return CameraPose(turn(pose.pos), turn(pose.look_at), pose.fov_h, pose.roll)
 
 
 def robot_eyes(table: SimulatedPoolTable, finder: str = "rendered", reader: str | None = None,

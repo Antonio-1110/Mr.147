@@ -44,6 +44,10 @@ def main(argv: list[str] | None = None) -> None:
                         help="ball position error (1 sd); default 0.5 for the simple camera, 2.5 for the head camera "
                              "(what the head camera really gets in simulation), so the planner allows for it")
     parser.add_argument("--perfect-hardware", action="store_true", help="no arm or camera error at all")
+    parser.add_argument("--check-next-shot", action=argparse.BooleanOptionalAction, default=False,
+                        help="check in the simulator that the next ball can really be potted (off: no gain seen in 24 racks)")
+    parser.add_argument("--position-weight", type=float, default=None,
+                        help="0..1: how much where the cue ball stops counts against the chance of potting")
     parser.add_argument("--quick", action="store_true", help="smaller search: faster but weaker")
     parser.add_argument("--camera", default="simple", help="simple, rendered, or a YOLO finder (.pt)")
     parser.add_argument("--reader", help="close-up number reader (.pt), with --camera FILE.pt")
@@ -74,6 +78,10 @@ def main(argv: list[str] | None = None) -> None:
         if args.quick:
             settings.pot_options_to_try, settings.speeds, settings.heights = 3, (1.0, 2.0), (-0.4, 0.0, 0.4)
             settings.stress_test_replays = 8
+        if args.check_next_shot:
+            settings.no_real_next_shot_factor = 0.3
+        if args.position_weight is not None:
+            settings.position_weight = args.position_weight
         if not args.combinations:
             settings.combinations_to_try = 0
         table = SimulatedPoolTable(

@@ -135,6 +135,12 @@ class CameraVision:
         self.looks.append(look)
         if previous is None:
             return look.frame
+        if previous.pinned and not look.pinned:
+            # This picture couldn't pin down where the camera was (too few pockets or
+            # known balls in view), so its positions may be centimetres off. Don't let
+            # it spoil a good look: keep the earlier one.
+            self.last_look = previous
+            return previous.frame
         merged = merge_frames(previous.frame, previous.pose_fit.camera, look.frame,
                               look.pose_fit.camera, self.spec, self.settings, self.in_play)
         self.last_look = Look(look.image, look.pixel_detections, look.pose_fit, merged,

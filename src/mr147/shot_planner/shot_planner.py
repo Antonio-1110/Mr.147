@@ -88,6 +88,11 @@ class PlannerSettings:
     split_sides: tuple[float, ...] = (-0.35, 0.0, 0.35)
     split_finalists_per_pot_option: int = 1  # split shots stress-tested per (ball, pocket)
     random_seed: int = 0
+    # Look one shot ahead for real: for the top few, check in the simulator that the
+    # next ball can actually be potted from where the cue ball should stop (the quick
+    # geometry check alone is often fooled: kisses, throw, jaws). If not, the shot's
+    # score is multiplied by this. 1.0 switches the check off.
+    no_real_next_shot_factor: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -213,10 +218,32 @@ class ShotPlanner:
         if self.settings.confirm_top and self.settings.confirm_replays and self.settings.stress_test_replays:
             top = tested[: self.settings.confirm_top]
             tested = [(self._stress_test(table, c, goal, rng, self.settings.confirm_replays), c) for _, c in top]
+            if self.settings.no_real_next_shot_factor < 1.0:
+                tested = [(self._check_next_shot(p, c, goal), c) for p, c in tested]
             tested.sort(key=lambda pair: pair[0].score, reverse=True)
             confirmed = tuple(p for p, _ in tested)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
         return tested[0][0] if tested else None
+
+    def _check_next_shot(self, plan: "PlannedShot", c: "_Candidate", goal: ShotGoal) -> "PlannedShot":
+        next_targets = goal.next_targets(c.result, c.table_after)
+        if next_targets is None or self._next_shot_exists(c.table_after, list(next_targets)):
+            return plan
+        return replace(plan, score=plan.score * self.settings.no_real_next_shot_factor)
+
+    def _next_shot_exists(self, table: TableState, targets: list[str]) -> bool:
+        """Can one of `targets` really be potted from here (perfect simulation, a few tries)?"""
+        cue = self.physics.table.cue_ball
+        pots = pot_geometry.all_pot_options(table, targets, self.physics.pockets, self.physics.table)[:4]
+        for pot in pots:
+            for speed in (1.0, 2.0):
+                direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
+                if direction is None:
+                    continue
+                result = self.physics.simulate(table, Shot(direction, speed))
+                if pot.target in result.potted_ball_ids and cue not in result.potted_ball_ids:
+                    return True
+        return False
 
     def _tried(self, c: "_Candidate") -> TriedShot:
         return TriedShot(
