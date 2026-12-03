@@ -55,6 +55,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--replay", type=Path, help="write a replay page of the rack (.html; one per rack with --racks)")
     parser.add_argument("--combinations", action=argparse.BooleanOptionalAction, default=True,
                         help="9-ball: also plan combination shots (default on)")
+    parser.add_argument("--banks", action=argparse.BooleanOptionalAction, default=True,
+                        help="also plan bank shots, and kicks when there is no direct pot (default on)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -84,6 +86,8 @@ def main(argv: list[str] | None = None) -> None:
             settings.position_weight = args.position_weight
         if not args.combinations:
             settings.combinations_to_try = 0
+        if not args.banks:
+            settings.banks_to_try = settings.kicks_to_try = 0
         table = SimulatedPoolTable(
             rack(random.Random(seed)), physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed
         )

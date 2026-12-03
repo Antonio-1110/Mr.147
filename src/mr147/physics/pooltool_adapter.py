@@ -36,6 +36,16 @@ class ShotResult:
     pockets_entered: tuple[int, ...] = ()  # pocket (index into PhysicsSimulator.pockets) for each potted ball
     cushion_after_first_hit: bool = False  # did any ball touch a cushion after the first contact?
     cue_ball_hits: tuple[str, ...] = ()  # every ball the cue ball touched, in order (first_ball_hit first)
+    # What happened to first_ball_hit from the moment it was struck: one entry per event
+    # it took part in, (what, where it was, which way it moved off). `what` is "ball",
+    # "cushion", "pocket" or "motion" (it started rolling, stopped, ...). Direction is
+    # None once it has stopped. Used to aim bank shots.
+    first_ball_path: tuple[tuple[str, Position, float | None], ...] = ()
+
+
+def _involves_ball(event, ball_id: str) -> bool:
+    """Is this ball one of the event's agents? (Cushion segments have ids like "1" too.)"""
+    return any(a.agent_type == pt.events.AgentType.BALL and a.id == ball_id for a in event.agents)
 
 
 def from_pooltool_velocity(pooltool_velocity) -> float:
@@ -147,7 +157,11 @@ class PhysicsSimulator:
         cushion_after_first_hit = False
         cue_ball_hits: list[str] = []
         cue_ball_path = [cue_ball_start]
+        first_ball_path: list[tuple[str, Position, float | None]] = []
         for event in system.events:
+            if first_ball_hit is not None and _involves_ball(event, first_ball_hit):
+                first_ball_path.append(self._path_entry(event, first_ball_hit))
+
             if event.event_type == pt.EventType.BALL_POCKET:
                 ball_id = next(i for i in event.ids if i in system.balls)
                 pocket_id = next(i for i in event.ids if i in self.pooltool_table.pockets)
@@ -168,6 +182,7 @@ class PhysicsSimulator:
                 first_ball_hit = next(i for i in event.ids if i != cue_id)
                 object_ball_after = event.get_ball(first_ball_hit, initial=False)
                 first_ball_hit_direction = from_pooltool_velocity(object_ball_after.state.rvw[1])
+                first_ball_path.append(self._path_entry(event, first_ball_hit))
 
         if cue_id in final_positions:
             cue_ball_path.append(final_positions[cue_id])
@@ -181,4 +196,19 @@ class PhysicsSimulator:
             pockets_entered=tuple(pockets_entered),
             cushion_after_first_hit=cushion_after_first_hit,
             cue_ball_hits=tuple(cue_ball_hits),
+            first_ball_path=tuple(first_ball_path),
         )
+
+    def _path_entry(self, event, ball_id: str) -> tuple[str, Position, float | None]:
+        if event.event_type == pt.EventType.BALL_BALL:
+            what = "ball"
+        elif event.event_type in _CUSHION_EVENTS:
+            what = "cushion"
+        elif event.event_type == pt.EventType.BALL_POCKET:
+            what = "pocket"
+        else:
+            what = "motion"
+        ball = event.get_ball(ball_id, initial=False)
+        velocity = ball.state.rvw[1]
+        moving = math.hypot(float(velocity[0]), float(velocity[1])) > 1e-9
+        return what, self.from_pooltool_position(ball.state.rvw[0]), from_pooltool_velocity(velocity) if moving else None

@@ -126,6 +126,8 @@ class PoolRobot:
         what = describe(number_of(plan.target))
         if plan.combination_onto:
             what = f"combination: {what} onto the {describe(number_of(plan.combination_onto))}"
+        elif plan.kind in ("bank", "kick"):
+            what = f"{plan.kind}: {what}"
         log.info(
             "shot %d: %s into pocket %d  goes in %.0f%%  next ball there %.0f%%",
             self.shots + 1, what, plan.pocket,

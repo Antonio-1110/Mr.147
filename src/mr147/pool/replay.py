@@ -195,6 +195,10 @@ class Timeline:
         target = describe(number_of(plan.target), self.ball_set)
         if plan.combination_onto:
             what = f"Combination: hit the {target} into the {describe(number_of(plan.combination_onto), self.ball_set)}"
+        elif plan.kind == "bank":
+            what = f"Bank the {target} off a cushion"
+        elif plan.kind == "kick":
+            what = f"Kick (cue ball off a cushion first): pot the {target}"
         else:
             what = f"Pot the {target}"
         self.events.append(Event("plan", {
