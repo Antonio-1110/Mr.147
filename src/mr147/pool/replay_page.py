@@ -1,6 +1,6 @@
 """The HTML for pool.replay.Timeline.write(). __DATA__ is replaced by the rack's JSON."""
 
-PAGE = r"""<title>Mr. 147 9-Ball Run</title>
+PAGE = r"""<title>Mr. 147 Pool Run</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -58,7 +58,7 @@ figure { margin: 0 }
 
 <div class="wrap">
   <header>
-    <h1 id="title">Mr. 147 clears a 9-ball rack</h1>
+    <h1 id="title">Mr. 147 plays pool</h1>
     <p>The simulated robot looks at the table from head height (no camera above the table), works out where every ball is, picks a shot, plays it with a slightly shaky cue arm, then looks again. Below is every shot, played back from the physics simulator.</p>
     <div class="result" id="result"></div>
   </header>
