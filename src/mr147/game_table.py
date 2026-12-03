@@ -23,6 +23,7 @@ class GameTable:
     corner_pocket_opening: float  # gap between the cushion jaws at the pocket mouth
     middle_pocket_opening: float
     simulator_style: str  # "snooker" or "pool": which table and ball model the simulator uses
+    jaws: str = "angled"  # pocket jaws: "angled" (American pool, straight cut facings) or "rounded" (snooker style)
     cue_ball: str = "white"  # the cue ball's id in a TableState
 
     @property

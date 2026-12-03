@@ -240,7 +240,10 @@ class Timeline:
             "table": {"length": round(t.length * 1000), "width": round(t.width * 1000),
                       "ball_r": round(t.ball_radius * 1000, 2),
                       "pockets": [_xy(p) for p in self.physics.pockets],
-                      "corner_r": round(t.corner_pocket_opening * 500), "side_r": round(t.middle_pocket_opening * 500)},
+                      "corner_r": round(t.corner_pocket_opening * 500), "side_r": round(t.middle_pocket_opening * 500),
+                      "pocket_r": [round(r * 1000, 1) for r in self.physics.pocket_radii],
+                      "cushions": [_xy(p) for p in self.physics.cushion_outline()],
+                      "name": t.name},
             "events": [{"kind": e.kind, **e.data} for e in self.events],
         }
 

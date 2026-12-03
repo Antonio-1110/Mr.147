@@ -108,7 +108,7 @@ const TRAD = {1:"#f2c318",2:"#1f4fb5",3:"#d5281f",4:"#5b2a86",5:"#ee7a1a",6:"#1d
 const COLOURS = DATA.ball_set === "modern" ? MODERN : TRAD;
 const T = DATA.table;
 const cv = document.getElementById("table"), cx = cv.getContext("2d");
-const RAIL = 90; // mm of rail drawn round the cloth
+const RAIL = 120; // mm of cushion and wooden rail drawn round the cloth
 const ROOM = 560; // mm of floor drawn round the table, where the robot stands
 const W = T.length + 2 * RAIL + 2 * ROOM, H = T.width + 2 * RAIL + 2 * ROOM;
 const scale = cv.width / W;
@@ -134,16 +134,32 @@ function drawTable() {
   cx.clearRect(0, 0, cv.width, cv.height);
   cx.fillStyle = css("--rail");
   roundRect(px(-T.length/2 - RAIL), py(T.width/2 + RAIL), (T.length + 2*RAIL)*scale, (T.width + 2*RAIL)*scale, 18*scale); cx.fill();
+  const CUSHION = 50; // mm, cushion rubber between the cloth and the wooden rail
   cx.fillStyle = css("--cloth");
-  cx.fillRect(px(-T.length/2), py(T.width/2), T.length*scale, T.width*scale);
+  cx.fillRect(px(-T.length/2 - CUSHION), py(T.width/2 + CUSHION), (T.length + 2*CUSHION)*scale, (T.width + 2*CUSHION)*scale);
+  cx.fillStyle = "rgba(0,0,0,0.28)"; // the cushions: a darker band of cloth
+  cx.fillRect(px(-T.length/2 - CUSHION), py(T.width/2 + CUSHION), (T.length + 2*CUSHION)*scale, (T.width + 2*CUSHION)*scale);
+  if (T.cushions) { // each pocket's throat, from the jaws back to the hole
+    cx.strokeStyle = "#050505"; cx.lineCap = "butt";
+    T.pockets.forEach(([x, y]) => {
+      const side = Math.abs(x) < 1, sx = Math.sign(x), sy = Math.sign(y);
+      cx.lineWidth = 2 * (side ? T.side_r : T.corner_r) * scale;
+      line([x, y], side ? [0, sy * T.width/2] : [sx * T.length/2, sy * T.width/2]);
+    });
+  }
+  if (T.cushions) { // the playing cloth runs up to the cushion noses and into each pocket's mouth
+    cx.fillStyle = css("--cloth"); cx.beginPath();
+    T.cushions.forEach(([x, y], i) => i ? cx.lineTo(px(x), py(y)) : cx.moveTo(px(x), py(y)));
+    cx.closePath(); cx.fill();
+  } else cx.fillRect(px(-T.length/2), py(T.width/2), T.length*scale, T.width*scale);
   // diamonds and the head string
   cx.fillStyle = "#e9dcc0";
-  for (let i = 1; i < 8; i++) for (const s of [-1, 1]) dot(-T.length/2 + i*T.length/8, s*(T.width/2 + RAIL/2), 5);
-  for (let i = 1; i < 4; i++) for (const s of [-1, 1]) dot(s*(T.length/2 + RAIL/2), -T.width/2 + i*T.width/4, 5);
+  for (let i = 1; i < 8; i++) for (const s of [-1, 1]) dot(-T.length/2 + i*T.length/8, s*(T.width/2 + 85), 5);
+  for (let i = 1; i < 4; i++) for (const s of [-1, 1]) dot(s*(T.length/2 + 85), -T.width/2 + i*T.width/4, 5);
   cx.strokeStyle = "rgba(255,255,255,0.18)"; cx.lineWidth = 1.5; cx.setLineDash([6, 6]);
   line([-T.length/4, -T.width/2], [-T.length/4, T.width/2]); cx.setLineDash([]);
   cx.fillStyle = "rgba(255,255,255,0.35)"; dot(T.length/4, 0, 5);
-  T.pockets.forEach(([x, y]) => { cx.fillStyle = "#050505"; dot(x, y, Math.abs(x) < 1 ? T.side_r : T.corner_r); });
+  T.pockets.forEach(([x, y], i) => { cx.fillStyle = "#050505"; dot(x, y, T.pocket_r ? T.pocket_r[i] : (Math.abs(x) < 1 ? T.side_r : T.corner_r)); });
 }
 function roundRect(x, y, w, h, r) { cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
 function dot(x, y, r) { cx.beginPath(); cx.arc(px(x), py(y), r*scale, 0, 2*Math.PI); cx.fill(); }

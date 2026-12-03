@@ -69,11 +69,30 @@ class PhysicsSimulator:
         else:
             raise ValueError(f"unknown simulator_style {table.simulator_style!r}")
 
+        jaws = {}
+        if table.jaws == "rounded" and table.simulator_style == "pool":
+            # Snooker-style pockets on a pool table (Chinese 8-ball): pooltool's rounded
+            # snooker jaws, scaled up for the bigger pool ball. The holes stay pool size
+            # (a snooker-sized corner hole would reach out past the jaws onto the cloth).
+            snooker, k = SnookerTableSpecs(), 0.05715 / 0.0525
+            jaws = {name: getattr(snooker, name) * k for name in (
+                "corner_pocket_depth", "corner_jaw_radius", "side_pocket_depth", "side_pocket_radius", "side_jaw_radius")}
+            jaws.update(corner_pocket_angle=0.0, side_pocket_angle=0.0, corner_pocket_radius=0.062)
+            # A ball is down once its centre is in the hole, so the middle hole must sit
+            # behind the narrowest point between the rounded jaws (one jaw radius back from
+            # the cushion line), or balls drop before they have passed the jaws.
+            jaws["side_pocket_depth"] = jaws["side_jaw_radius"] + jaws["side_pocket_radius"]
+            # Corners: the American table's hole edge is about 3 cm past the narrowest point
+            # (its shelf); the same here. pooltool puts the hole centre `depth` in from the corner.
+            jaws["corner_pocket_depth"] = 0.095
+        elif table.jaws != "angled" and table.simulator_style == "pool":
+            raise ValueError(f"unknown jaws {table.jaws!r}")
         specs = specs_type(
             l=table.length,
             w=table.width,
             corner_pocket_width=table.corner_pocket_opening,
             side_pocket_width=table.middle_pocket_opening,
+            **jaws,
         )
         self.pooltool_table = pt.Table.from_table_specs(specs)
 
@@ -83,6 +102,39 @@ class PhysicsSimulator:
         pockets_by_name = sorted(self.pooltool_table.pockets.items())
         self.pocket_names: list[str] = [name for name, _ in pockets_by_name]
         self.pockets: list[Position] = [self.from_pooltool_position(p.center) for _, p in pockets_by_name]
+
+    @property
+    def pocket_radii(self) -> list[float]:
+        """Radius of each pocket's hole (where a ball counts as down), same order as `pockets`."""
+        return [float(p.radius) for _, p in sorted(self.pooltool_table.pockets.items())]
+
+    def cushion_outline(self, points_per_jaw: int = 8) -> list[Position]:
+        """The cushion noses all the way round, as one closed outline (for drawing).
+
+        Straight cushions and jaw facings joined by the rounded jaw tips, going into
+        each pocket's mouth and across it. Balls roll inside this line.
+        """
+        segments = self.pooltool_table.cushion_segments
+        pieces = [[self.from_pooltool_position(seg.p1), self.from_pooltool_position(seg.p2)]
+                  for seg in segments.linear.values()]
+        ends = [p for piece in pieces for p in (piece[0], piece[-1])]
+        for arc in segments.circular.values():
+            c, r = self.from_pooltool_position(arc.center), float(arc.radius)
+            # The arc runs between the two straight ends that touch it.
+            touching = sorted(ends, key=lambda p: abs(math.dist(p, c) - r) + 0.01 * math.dist(p, c))[:2]
+            a0, a1 = (math.atan2(p[1] - c[1], p[0] - c[0]) for p in touching)
+            turn = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi  # the short way round
+            pieces.append([(c[0] + r * math.cos(a0 + turn * i / points_per_jaw),
+                            c[1] + r * math.sin(a0 + turn * i / points_per_jaw)) for i in range(points_per_jaw + 1)])
+        # Chain the pieces end to end (across a pocket the next piece is the far jaw).
+        outline = pieces.pop(0)
+        while pieces:
+            tail = outline[-1]
+            i, flip = min(((i, f) for i in range(len(pieces)) for f in (False, True)),
+                          key=lambda t: math.dist(tail, pieces[t[0]][-1 if t[1] else 0]))
+            piece = pieces.pop(i)
+            outline.extend(piece[::-1] if flip else piece)
+        return outline
 
     # ---- coordinate conversion -------------------------------------------------------
 

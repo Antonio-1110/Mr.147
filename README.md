@@ -205,6 +205,18 @@ Pool:
 
     uv run python -m mr147.pool.play --game nine --seed 0 --racks 5
     uv run python -m mr147.pool.play --game eight --seed 0 --perfect-hardware
+    uv run python -m mr147.pool.play --game chinese --seed 0     # Chinese 8-ball
+
+**Tables.** Each game plays on its own kind of table (`pool/table.py`, `--table` picks another):
+
+| Table | Used for | Playing area | Corner / middle pocket opening | Jaws |
+|---|---|---|---|---|
+| `american` | 9-ball, 8-ball | 2540 x 1270 mm | 116 / 129 mm (WPA) | angled, straight cut |
+| `chinese` | Chinese 8-ball | 2540 x 1270 mm | 85 / 90 mm (no rule book number: measure yours) | rounded, snooker style |
+
+Balls are 57.15 mm on both. The Chinese pockets throw out balls that come in at an
+angle the American ones would take (a middle pocket takes about 15-30 degrees off
+straight instead of 60).
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works

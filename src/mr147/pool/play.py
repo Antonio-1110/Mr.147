@@ -2,6 +2,10 @@
 
     uv run python -m mr147.pool.play --game nine --seed 0
     uv run python -m mr147.pool.play --game eight --seed 3 --perfect-hardware
+    uv run python -m mr147.pool.play --game chinese --seed 0   # Chinese 8-ball, on a Chinese table
+
+Each game plays on its own kind of table (American 9-ball and 8-ball: wide pockets with
+angled jaws; Chinese 8-ball: tight pockets with rounded jaws). --table picks another.
     uv run python -m mr147.pool.play --racks 10          # summary over 10 racks
     uv run python -m mr147.pool.play --seed 0 --show-plans outputs/pool-plans.html
                                     # a web page with every shot considered, rack by rack
@@ -29,13 +33,23 @@ from mr147.pool.break_shot import BreakPlanner
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
-from mr147.pool.table import POOL_TABLE
+from mr147.pool.table import TABLES
 from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
+
+# game -> (name for people, rules the robot plays by, the table it is played on)
+GAMES = {
+    "nine": ("9-ball", "nine", "american"),
+    "eight": ("8-ball", "eight", "american"),
+    # Chinese 8-ball: the robot clears in one visit, so 8-ball rules cover it (own group, then the 8).
+    "chinese": ("Chinese 8-ball", "eight", "chinese"),
+}
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--game", choices=("nine", "eight"), default="nine")
+    parser.add_argument("--game", choices=tuple(GAMES), default="nine",
+                        help="nine (American 9-ball), eight (American 8-ball) or chinese (Chinese 8-ball)")
+    parser.add_argument("--table", choices=tuple(TABLES), help="table kind; default: the game's own")
     parser.add_argument("--seed", type=int, default=0, help="which rack to play (first one, with --racks)")
     parser.add_argument("--racks", type=int, default=1, help="play this many racks and print a summary")
     parser.add_argument("--aim-error-deg", type=float, default=0.03, help="cue arm aim error (1 sd)")
@@ -69,8 +83,11 @@ def main(argv: list[str] | None = None) -> None:
         camera_mm = args.camera_error_mm if args.camera_error_mm is not None else (0.5 if args.camera == "simple" else 2.5)
         camera_m = camera_mm / 1000
 
-    physics = PhysicsSimulator(POOL_TABLE)
-    rack = nine_ball_rack if args.game == "nine" else eight_ball_rack
+    name, rules, own_table = GAMES[args.game]
+    physics = PhysicsSimulator(TABLES[args.table or own_table])
+    if args.table and args.table != own_table:
+        name += f" on a {args.table} table"
+    rack = nine_ball_rack if rules == "nine" else eight_ball_rack
     results = []
     renderer = None
     for seed in range(args.seed, args.seed + args.racks):
@@ -104,19 +121,17 @@ def main(argv: list[str] | None = None) -> None:
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 
-            name = "9-ball" if args.game == "nine" else "8-ball"
             recorder = PlanRecorder(physics, f"{name}, rack {seed}")
             planner, cue_arm = recorder.watch_planner(planner), recorder.watch_cue_arm(table)
         timeline = None
         if args.replay:
             from mr147.pool.replay import Timeline
 
-            name = "9-ball" if args.game == "nine" else "8-ball"
             camera = "head camera" if args.camera != "simple" else "simple camera"
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        robot = PoolRobot(vision, cue_arm, hand, planner, args.game, BreakPlanner(physics, args.game, cue_arm=arm),
+        robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, cue_arm=arm),
                           line_up=args.camera != "simple")
         started = time.time()
         try:
@@ -127,7 +142,7 @@ def main(argv: list[str] | None = None) -> None:
                 if args.racks > 1:
                     page = page.with_name(f"{page.stem}-rack{seed}{page.suffix or '.html'}")
                 print(f"shot plans: {recorder.write(page)}")
-        nine_left = "9" in table.true_table.positions if args.game == "nine" else False
+        nine_left = "9" in table.true_table.positions if rules == "nine" else False
         if report.won and nine_left:  # never let a vision mistake pass as a cleared rack
             report.won, report.note = False, "robot thought the 9 dropped, but it is still on the table"
         if timeline is not None:
