@@ -60,12 +60,28 @@ class SimCamera:
     def size(self) -> tuple[int, int]:
         return self.renderer.w, self.renderer.h
 
+    def _place_balls(self, balls: list[Ball]) -> list[Ball]:
+        """Build the scene once per table; after that only move (or hide) the balls.
+
+        Returns the balls in the order the renderer knows them; potted balls are put
+        far away (and hidden), so they get no box.
+        """
+        built = getattr(self, "_built", None)
+        if built is not None and built[0] is self.renderer and built[1] is self.look:
+            by_name = {(b.name, b.index): b for b in balls}
+            order = built[2]
+            if set(by_name) <= set(order):
+                self.renderer.move_balls([(by_name[k].x, by_name[k].y) if k in by_name else None for k in order])
+                return [by_name.get(k) or Ball(k[0], 1000.0, 1000.0, k[1]) for k in order]
+        self.renderer.build(balls, self.look, self.spec)
+        self._built = (self.renderer, self.look, [(b.name, b.index) for b in balls])
+        return balls
+
     def move_to(self, pose: CameraPose) -> None:
         self.pose = pose
 
     def capture(self) -> tuple[np.ndarray, CameraPose]:
-        balls = balls_from_table(self.true_table(), self.spec.game)
-        self.renderer.build(balls, self.look, self.spec)
+        balls = self._place_balls(balls_from_table(self.true_table(), self.spec.game))
         self.renderer.set_camera(self.pose)
         rgb, ids = self.renderer.render_frame()
         _, info, pockets = label_view(self.renderer, balls, ids, self.spec)

@@ -11,7 +11,10 @@ Only balls 1 to 9 are used. How a game goes:
     a foul is put back on the foot spot; other balls stay down.
   * Three fouls in a row by the same player lose the game.
 
-Simplified: no "push out" after the break.
+Push out: on the shot right after the break, the shooter may "push out" instead:
+roll the cue ball anywhere, without having to hit any ball. Only a scratch is a
+foul. Balls potted on a push out stay down (the 9 comes back). Normally the
+opponent then chooses who plays; the robot plays alone, so it carries on.
 """
 
 from dataclasses import dataclass, field
@@ -33,6 +36,7 @@ class NineBallGame:
     winner: int | None = None
     last_foul: str | None = None
     why_over: str | None = None
+    push_out_available: bool = False  # only on the shot right after a legal break
 
     @property
     def is_over(self) -> bool:
@@ -48,6 +52,8 @@ class NineBallGame:
             raise RuntimeError("the game is already over")
 
         shooter, opponent = self.shooter, 1 - self.shooter
+        was_break = self.is_break
+        self.push_out_available = False
         foul = basic_foul(outcome, frozenset({self.ball_on()}), self.is_break)
         potted = outcome.object_balls_potted
 
@@ -69,11 +75,29 @@ class NineBallGame:
 
         self.fouls_in_a_row[shooter] = 0
         self.ball_in_hand = False
+        self.push_out_available = was_break
         if NINE_BALL in potted:
             self.winner, self.why_over = shooter, f"player {shooter} potted the 9"
             return
         if not potted:
             self.shooter = opponent
+
+    def push_out(self, outcome: ShotOutcome) -> None:
+        """Play a push out (see the top of this file)."""
+        if not self.push_out_available:
+            raise RuntimeError("a push out is only allowed on the shot right after the break")
+        self.push_out_available = False
+        self.respot = ()
+        potted = set(outcome.object_balls_potted)
+        self.on_table -= potted - {NINE_BALL}
+        if NINE_BALL in potted:
+            self.respot = (NINE_BALL,)
+        if outcome.scratched:
+            self.last_foul = "scratch on the push out"
+            self.fouls_in_a_row[self.shooter] += 1
+            self.shooter, self.ball_in_hand = 1 - self.shooter, True
+            return
+        self.last_foul = None
 
     def __str__(self) -> str:
         if self.is_over:

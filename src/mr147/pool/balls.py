@@ -27,6 +27,9 @@ COLOUR_NAMES = {
     8: "black",
 }
 
+# Many halls (Tony's included) use the "modern" set: 4 pink, 5 purple, 7 orange-brown.
+MODERN_COLOUR_NAMES = {**COLOUR_NAMES, 4: "pink", 5: "purple", 7: "orange-brown"}
+
 
 class Group(Enum):
     """In 8-ball each player owns one group."""
@@ -51,13 +54,14 @@ def group_of(ball: int) -> Group | None:
     return None
 
 
-def describe(ball: int) -> str:
-    """0 -> "cue ball", 3 -> "3 (red)", 11 -> "11 (red stripe)"."""
+def describe(ball: int, ball_set: str = "traditional") -> str:
+    """0 -> "cue ball", 3 -> "3 (red)", 11 -> "11 (red stripe)". ball_set="modern" for the modern colours."""
+    names = MODERN_COLOUR_NAMES if ball_set == "modern" else COLOUR_NAMES
     if ball == CUE_BALL:
         return "cue ball"
     if ball <= 8:
-        return f"{ball} ({COLOUR_NAMES[ball]})"
-    return f"{ball} ({COLOUR_NAMES[ball - 8]} stripe)"
+        return f"{ball} ({names[ball]})"
+    return f"{ball} ({names[ball - 8]} stripe)"
 
 
 def ball_id(number: int) -> str:

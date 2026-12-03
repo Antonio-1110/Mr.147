@@ -6,8 +6,8 @@
     ball_sets.py     which balls each game has (SNOOKER_BALLS, POOL_BALLS)
 """
 
-from mr147.table_memory.ball_sets import BALL_SETS, POOL_BALLS, SNOOKER_BALLS, BallSet
+from mr147.table_memory.ball_sets import BALL_SETS, NINE_BALL_BALLS, POOL_BALLS, SNOOKER_BALLS, BallSet
 from mr147.table_memory.table_memory import FrameCheck, TableMemory
 from mr147.table_memory.table_state import TableState
 
-__all__ = ["BALL_SETS", "POOL_BALLS", "SNOOKER_BALLS", "BallSet", "FrameCheck", "TableMemory", "TableState"]
+__all__ = ["BALL_SETS", "NINE_BALL_BALLS", "POOL_BALLS", "SNOOKER_BALLS", "BallSet", "FrameCheck", "TableMemory", "TableState"]

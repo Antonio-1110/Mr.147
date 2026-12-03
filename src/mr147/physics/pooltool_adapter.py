@@ -36,6 +36,16 @@ class ShotResult:
     pockets_entered: tuple[int, ...] = ()  # pocket (index into PhysicsSimulator.pockets) for each potted ball
     cushion_after_first_hit: bool = False  # did any ball touch a cushion after the first contact?
     cue_ball_hits: tuple[str, ...] = ()  # every ball the cue ball touched, in order (first_ball_hit first)
+    # What happened to first_ball_hit from the moment it was struck: one entry per event
+    # it took part in, (what, where it was, which way it moved off). `what` is "ball",
+    # "cushion", "pocket" or "motion" (it started rolling, stopped, ...). Direction is
+    # None once it has stopped. Used to aim bank shots.
+    first_ball_path: tuple[tuple[str, Position, float | None], ...] = ()
+
+
+def _involves_ball(event, ball_id: str) -> bool:
+    """Is this ball one of the event's agents? (Cushion segments have ids like "1" too.)"""
+    return any(a.agent_type == pt.events.AgentType.BALL and a.id == ball_id for a in event.agents)
 
 
 def from_pooltool_velocity(pooltool_velocity) -> float:
@@ -59,11 +69,30 @@ class PhysicsSimulator:
         else:
             raise ValueError(f"unknown simulator_style {table.simulator_style!r}")
 
+        jaws = {}
+        if table.jaws == "rounded" and table.simulator_style == "pool":
+            # Snooker-style pockets on a pool table (Chinese 8-ball): pooltool's rounded
+            # snooker jaws, scaled up for the bigger pool ball. The holes stay pool size
+            # (a snooker-sized corner hole would reach out past the jaws onto the cloth).
+            snooker, k = SnookerTableSpecs(), 0.05715 / 0.0525
+            jaws = {name: getattr(snooker, name) * k for name in (
+                "corner_pocket_depth", "corner_jaw_radius", "side_pocket_depth", "side_pocket_radius", "side_jaw_radius")}
+            jaws.update(corner_pocket_angle=0.0, side_pocket_angle=0.0, corner_pocket_radius=0.062)
+            # A ball is down once its centre is in the hole, so the middle hole must sit
+            # behind the narrowest point between the rounded jaws (one jaw radius back from
+            # the cushion line), or balls drop before they have passed the jaws.
+            jaws["side_pocket_depth"] = jaws["side_jaw_radius"] + jaws["side_pocket_radius"]
+            # Corners: the American table's hole edge is about 3 cm past the narrowest point
+            # (its shelf); the same here. pooltool puts the hole centre `depth` in from the corner.
+            jaws["corner_pocket_depth"] = 0.095
+        elif table.jaws != "angled" and table.simulator_style == "pool":
+            raise ValueError(f"unknown jaws {table.jaws!r}")
         specs = specs_type(
             l=table.length,
             w=table.width,
             corner_pocket_width=table.corner_pocket_opening,
             side_pocket_width=table.middle_pocket_opening,
+            **jaws,
         )
         self.pooltool_table = pt.Table.from_table_specs(specs)
 
@@ -73,6 +102,39 @@ class PhysicsSimulator:
         pockets_by_name = sorted(self.pooltool_table.pockets.items())
         self.pocket_names: list[str] = [name for name, _ in pockets_by_name]
         self.pockets: list[Position] = [self.from_pooltool_position(p.center) for _, p in pockets_by_name]
+
+    @property
+    def pocket_radii(self) -> list[float]:
+        """Radius of each pocket's hole (where a ball counts as down), same order as `pockets`."""
+        return [float(p.radius) for _, p in sorted(self.pooltool_table.pockets.items())]
+
+    def cushion_outline(self, points_per_jaw: int = 8) -> list[Position]:
+        """The cushion noses all the way round, as one closed outline (for drawing).
+
+        Straight cushions and jaw facings joined by the rounded jaw tips, going into
+        each pocket's mouth and across it. Balls roll inside this line.
+        """
+        segments = self.pooltool_table.cushion_segments
+        pieces = [[self.from_pooltool_position(seg.p1), self.from_pooltool_position(seg.p2)]
+                  for seg in segments.linear.values()]
+        ends = [p for piece in pieces for p in (piece[0], piece[-1])]
+        for arc in segments.circular.values():
+            c, r = self.from_pooltool_position(arc.center), float(arc.radius)
+            # The arc runs between the two straight ends that touch it.
+            touching = sorted(ends, key=lambda p: abs(math.dist(p, c) - r) + 0.01 * math.dist(p, c))[:2]
+            a0, a1 = (math.atan2(p[1] - c[1], p[0] - c[0]) for p in touching)
+            turn = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi  # the short way round
+            pieces.append([(c[0] + r * math.cos(a0 + turn * i / points_per_jaw),
+                            c[1] + r * math.sin(a0 + turn * i / points_per_jaw)) for i in range(points_per_jaw + 1)])
+        # Chain the pieces end to end (across a pocket the next piece is the far jaw).
+        outline = pieces.pop(0)
+        while pieces:
+            tail = outline[-1]
+            i, flip = min(((i, f) for i in range(len(pieces)) for f in (False, True)),
+                          key=lambda t: math.dist(tail, pieces[t[0]][-1 if t[1] else 0]))
+            piece = pieces.pop(i)
+            outline.extend(piece[::-1] if flip else piece)
+        return outline
 
     # ---- coordinate conversion -------------------------------------------------------
 
@@ -88,6 +150,32 @@ class PhysicsSimulator:
 
     def simulate(self, table: TableState, shot: Shot) -> ShotResult:
         """Play `shot` on `table` and let every ball come to rest."""
+        system = self._run(table, shot)
+        return self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
+
+    def simulate_motion(self, table: TableState, shot: Shot, fps: float = 30.0) -> tuple[ShotResult, list[dict[str, Position]]]:
+        """Like simulate(), plus where every ball is at each moment (for animations).
+
+        Returns the result and one {ball id: position} per frame, `fps` frames a
+        second, from the strike until everything stops. A potted ball drops out of
+        the frames once it is in the pocket.
+        """
+        system = self._run(table, shot)
+        result = self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
+        moving = pt.continuize(system, dt=1.0 / fps, inplace=False)
+        histories = {ball_id: ball.history_cts.states for ball_id, ball in moving.balls.items()}
+        n = max(len(h) for h in histories.values())
+        frames = []
+        for i in range(n):
+            frame = {}
+            for ball_id, states in histories.items():
+                state = states[min(i, len(states) - 1)]
+                if state.s != pt.constants.pocketed:
+                    frame[ball_id] = self.from_pooltool_position(state.rvw[0])
+            frames.append(frame)
+        return result, frames
+
+    def _run(self, table: TableState, shot: Shot) -> "pt.System":
         balls = {
             ball_id: pt.Ball.create(ball_id, xy=self.to_pooltool_position(position), **self._ball_params)
             for ball_id, position in table.positions.items()
@@ -102,7 +190,7 @@ class PhysicsSimulator:
         )
         system = pt.System(cue=cue, table=self.pooltool_table, balls=balls)
         pt.simulate(system, inplace=True)
-        return self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
+        return system
 
     def _read_result(self, system: pt.System, cue_ball_start: Position) -> ShotResult:
         cue_id = self.table.cue_ball
@@ -121,7 +209,11 @@ class PhysicsSimulator:
         cushion_after_first_hit = False
         cue_ball_hits: list[str] = []
         cue_ball_path = [cue_ball_start]
+        first_ball_path: list[tuple[str, Position, float | None]] = []
         for event in system.events:
+            if first_ball_hit is not None and _involves_ball(event, first_ball_hit):
+                first_ball_path.append(self._path_entry(event, first_ball_hit))
+
             if event.event_type == pt.EventType.BALL_POCKET:
                 ball_id = next(i for i in event.ids if i in system.balls)
                 pocket_id = next(i for i in event.ids if i in self.pooltool_table.pockets)
@@ -142,6 +234,7 @@ class PhysicsSimulator:
                 first_ball_hit = next(i for i in event.ids if i != cue_id)
                 object_ball_after = event.get_ball(first_ball_hit, initial=False)
                 first_ball_hit_direction = from_pooltool_velocity(object_ball_after.state.rvw[1])
+                first_ball_path.append(self._path_entry(event, first_ball_hit))
 
         if cue_id in final_positions:
             cue_ball_path.append(final_positions[cue_id])
@@ -155,4 +248,19 @@ class PhysicsSimulator:
             pockets_entered=tuple(pockets_entered),
             cushion_after_first_hit=cushion_after_first_hit,
             cue_ball_hits=tuple(cue_ball_hits),
+            first_ball_path=tuple(first_ball_path),
         )
+
+    def _path_entry(self, event, ball_id: str) -> tuple[str, Position, float | None]:
+        if event.event_type == pt.EventType.BALL_BALL:
+            what = "ball"
+        elif event.event_type in _CUSHION_EVENTS:
+            what = "cushion"
+        elif event.event_type == pt.EventType.BALL_POCKET:
+            what = "pocket"
+        else:
+            what = "motion"
+        ball = event.get_ball(ball_id, initial=False)
+        velocity = ball.state.rvw[1]
+        moving = math.hypot(float(velocity[0]), float(velocity[1])) > 1e-9
+        return what, self.from_pooltool_position(ball.state.rvw[0]), from_pooltool_velocity(velocity) if moving else None

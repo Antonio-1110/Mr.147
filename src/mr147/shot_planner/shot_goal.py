@@ -29,6 +29,8 @@ class ShotGoal:
     respot:       (table after, result) -> the table once the referee has put balls back
     balls_to_clear: (table after) -> ids of the balls still to be cleared later, used to
                   score how open the table is (see table_openness.py). None = don't care.
+    combination_onto: (table) -> balls worth potting off a target (a combination shot).
+                  None = the game doesn't want combinations planned.
     """
 
     targets: frozenset[str]
@@ -36,3 +38,4 @@ class ShotGoal:
     next_targets: Callable[[ShotResult, TableState], Iterable[str] | None]
     respot: Callable[[TableState, ShotResult], TableState] = _no_respots
     balls_to_clear: Callable[[TableState], Iterable[str]] | None = None
+    combination_onto: Callable[[TableState], Iterable[str]] | None = None

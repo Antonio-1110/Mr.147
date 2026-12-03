@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 from panda3d.core import (
+    LVecBase4f,
     AmbientLight,
     ColorAttrib,
     FrameBufferProperties,
@@ -46,7 +47,7 @@ from panda3d.core import (
 from . import table as T
 from .shaders import FRAG, MAX_LIGHTS, VERT
 from .pool_balls import CLASSIC, PoolBallStyle, pool_ball_image
-from .table import POOL_HEAD_X, POOL_FOOT_X, POOL_RGB, SNOOKER, Ball, TableSpec
+from .table import POOL_HEAD_X, POOL_FOOT_X, POOL_RGB, SNOOKER, Ball, TableSpec, off_cloth as _off_cloth
 
 W_DEFAULT, H_DEFAULT = 1280, 720
 CLOTH_ID = 150  # ID-image value for the cloth and cushions (balls and pockets use 0, 1, 2, ...)
@@ -106,29 +107,6 @@ def _box(sx: float, sy: float, sz: float, uv_scale: float = 1.0) -> GeomNode:
     node = GeomNode("box")
     node.addGeom(geom)
     return node
-
-
-def _off_cloth(centre, half_l: float, half_w: float):
-    """Moves points (relative to `centre`) that lie over the playing area onto its edge.
-
-    The pocket's rail-level parts (the cut-out, liner and cap) must stop at the cushion
-    line; drawn as full circles they would hover over the cloth like a black lid.
-    Corner pockets sit on the playing area's corner, so their points go to the corner.
-    """
-    px, py = centre
-    corner = abs(abs(px) - half_l) < 1e-6 and abs(abs(py) - half_w) < 1e-6
-
-    def snap(x: float, y: float) -> tuple[float, float]:
-        wx, wy = px + x, py + y
-        if abs(wx) >= half_l or abs(wy) >= half_w:
-            return x, y
-        if corner:
-            return 0.0, 0.0
-        if half_l - abs(wx) < half_w - abs(wy):
-            return math.copysign(half_l, wx) - px, y
-        return x, math.copysign(half_w, wy) - py
-
-    return snap
 
 
 def _disc(radius: float, segments: int = 40, snap=None) -> GeomNode:
@@ -352,6 +330,13 @@ def random_look(rng: np.random.Generator, spec: TableSpec = SNOOKER) -> Look:
 
 def _setup_panda(width: int, height: int) -> None:
     display = "pandaegl" if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") else "pandagl"
+    # pooltool (the physics) asks Panda3D for an OpenGL 3.2 context when it loads.
+    # That changes how our shaders and shadows render (dark cloth came out almost
+    # black), so ask for Panda's usual default context again, whatever loaded first.
+    loadPrcFileData("", "gl-version")
+    # Some Windows/NVIDIA setups report a harmless GL error every few tables. After 20
+    # (Panda's default limit) Panda stops drawing for good and hands back old pictures,
+    # so the limit is raised; studio.py still drops any picture it has seen before.
     loadPrcFileData(
         "",
         f"""
@@ -362,6 +347,7 @@ def _setup_panda(width: int, height: int) -> None:
         framebuffer-multisample 1
         multisamples 4
         sync-video 0
+        gl-max-errors 1000000
         show-frame-rate-meter 0
         notify-level warning
         default-directnotify-level warning
@@ -447,6 +433,7 @@ class Renderer:
         self.spec = spec
         # Panda3D keeps a lamp's shadow buffer alive after the lamp is removed, so
         # each rebuild would leave buffers that still render every frame (big slowdown).
+        self.freeze_shadows(False)  # a frozen (inactive) shadow buffer might not be let go
         for lamp in getattr(self, "_lamps", []):
             lamp.setShadowCaster(False)
         self._lamps = []
@@ -550,6 +537,7 @@ class Renderer:
             gloss = look.pool_balls.shine if spec.game == "pool" else 1.0  # worn sets are duller
             n.setMaterial(_material(tuple(rgb), rng.uniform(60, 120), min(1.0, rng.uniform(0.5, 0.9) * gloss)), 1)
             n.setColor((*rgb, 1))
+            n.setShaderInput("env_gloss", LVecBase4f(float(rng.uniform(0.7, 1.3) * gloss), 0, 0, 0))  # mirrors the cloth
             n.setTag("vid", str(i))
             self._id_cam.setTagState(str(i), RenderState.make(
                 ColorAttrib.makeFlat(self._id_colour(i)), LightAttrib.makeAllOff(),
@@ -582,6 +570,25 @@ class Renderer:
             ln.lookAt(x, y, 0)
             self.render.setLight(ln)
         self.scene.setShader(self._shader)
+        # What shiny balls mirror: the cloth (lit about as brightly as it looks) and the room.
+        # (env_floor, the cloth as it comes out, is set by render_frame after exposure;
+        # until then a guess from the cloth colour.)
+        self.scene.setShaderInput("env_floor", LVecBase4f(*(float(c) * 0.8 for c in look.cloth_rgb), 1))
+        self.scene.setShaderInput("env_gloss", LVecBase4f(0, 0, 0, 0))  # only balls mirror (set per ball)
+        self.scene.setShaderInput("env_sky", LVecBase4f(*(float(c) for c in look.sky_rgb), 1))
+
+    def move_balls(self, positions: list[tuple[float, float] | None]) -> None:
+        """Move the balls of the last build() (same order) without rebuilding the room.
+
+        None hides a ball (potted). Much cheaper than build(), and build() leaks a little
+        GPU memory for every lamp's shadow buffer, which adds up over a game of looks.
+        """
+        for n, xy in zip(self.ball_np, positions):
+            if xy is None:
+                n.hide()
+            else:
+                n.show()
+                n.setPos(xy[0], xy[1], self.spec.ball_r)
 
     def _markings(self, spec: TableSpec, add) -> None:
         L, Wd = spec.length, spec.width
@@ -644,7 +651,19 @@ class Renderer:
         img = np.frombuffer(bytes(data), np.uint8).reshape(tex.getYSize(), tex.getXSize(), 3)
         return img[::-1].copy()  # Panda's rows start at the bottom
 
-    def render_frame(self, auto_exposure: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    def freeze_shadows(self, frozen: bool = True) -> None:
+        """Stop (or restart) redrawing the lamps' shadow maps every frame.
+
+        While nothing on the table moves, the shadows stay the same, and redrawing
+        them (a 2048 x 2048 picture per lamp) costs more than a small close-up.
+        """
+        gsg = self.base.win.getGsg()
+        for lamp in getattr(self, "_lamps", []):
+            buf = lamp.getShadowBuffer(gsg)
+            if buf is not None:
+                buf.setActive(not frozen)
+
+    def render_frame(self, auto_exposure: bool = True, frames: int = 2) -> tuple[np.ndarray, np.ndarray]:
         """Returns (rgb image, per-pixel ball index).
 
         Like a real camera's auto-exposure, the lights are scaled so the cloth comes
@@ -655,8 +674,8 @@ class Renderer:
         too_bright = math.inf  # lowest exposure seen that burnt the cloth out
         cloth = None
         for attempt in range(8):
-            self.base.graphicsEngine.renderFrame()
-            self.base.graphicsEngine.renderFrame()  # second frame so shadows are up to date
+            for _ in range(frames):  # a second frame so shadows are up to date
+                self.base.graphicsEngine.renderFrame()
             rgb = self._grab(self.color_tex)
             if not auto_exposure:
                 break
@@ -679,12 +698,17 @@ class Renderer:
                 break
         ids = self._decode_ids(self._grab(self.id_tex))
         self.cloth_mask = ids == CLOTH_ID
+        if auto_exposure and self.cloth_mask.mean() > 0.05:
+            # Balls mirror the cloth as it actually came out (studio close-ups keep this).
+            seen = np.median(rgb[self.cloth_mask], axis=0) / 255.0
+            self.scene.setShaderInput("env_floor", LVecBase4f(*(float(c) for c in seen), 1))
         return rgb, np.where(self.cloth_mask, -1, ids)  # callers only see balls and pockets
 
     def _set_exposure(self, exposure: float) -> None:
         self.exposure = exposure
         for light, (r, g, b, a) in getattr(self, "_light_colours", []):
             light.setColor((r * exposure, g * exposure, b * exposure, a))
+
 
     # ----------------------------------------------------------------- projection
 

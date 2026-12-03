@@ -5,8 +5,9 @@ the game: the shot is good if it isn't a foul and we either keep the table or
 win. So everything the rules know (groups, calling the 8, lowest ball first,
 the 9 off a combination) is used automatically.
 
-The planner looks for direct pots of the balls we may hit first. It doesn't
-plan safeties, combinations, or where to put the cue ball with ball in hand.
+The planner looks for direct pots of the balls we may hit first and, in 9-ball,
+combinations (hit the lowest ball into another one, best of all into the 9).
+It doesn't plan safeties: the robot is meant to clear the rack in one visit.
 """
 
 import copy
@@ -42,7 +43,7 @@ def _legal_first_balls(game: PoolGame) -> frozenset[int]:
     return game.legal_first_balls()
 
 
-def _goal(game: PoolGame) -> ShotGoal:
+def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
     shooter = game.shooter
 
     def game_after(result: ShotResult, pocket: int | None) -> PoolGame:
@@ -66,7 +67,15 @@ def _goal(game: PoolGame) -> ShotGoal:
         return [b for b in table_after.positions if b != "white"]
 
     targets = frozenset(ball_id(n) for n in _legal_first_balls(game))
-    return ShotGoal(targets, is_success, next_targets, balls_to_clear=balls_to_clear)
+
+    def combination_onto(table: TableState) -> list[str]:
+        # Any ball potted on a legal shot counts in 9-ball, so any ball is worth a combination.
+        return [b for b in table.positions if b != "white" and b not in targets]
+
+    return ShotGoal(
+        targets, is_success, next_targets, balls_to_clear=balls_to_clear,
+        combination_onto=combination_onto if combinations else None,
+    )
 
 
 def eight_ball_goal(game: EightBallGame) -> ShotGoal:
@@ -74,6 +83,6 @@ def eight_ball_goal(game: EightBallGame) -> ShotGoal:
     return _goal(game)
 
 
-def nine_ball_goal(game: NineBallGame) -> ShotGoal:
-    """Pot the lowest ball (or the 9 off it) and keep the table."""
-    return _goal(game)
+def nine_ball_goal(game: NineBallGame, combinations: bool = True) -> ShotGoal:
+    """Pot the lowest ball, or any ball off it (a combination; the 9 wins), and keep the table."""
+    return _goal(game, combinations)

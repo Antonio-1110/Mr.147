@@ -1,4 +1,11 @@
-"""A 9-foot pool table: size, ball size, pockets and spots.
+"""Pool tables: size, ball size, pockets and spots.
+
+Two kinds of 9-foot table, the same size but with different pockets:
+
+    AMERICAN_TABLE  American pool (9-ball, 8-ball): WPA sizes, angled jaws, wide pockets
+    CHINESE_TABLE   Chinese 8-ball (heyball): rounded snooker-style jaws, tight pockets
+
+TABLES maps a name to each, for `pool.play --table`.
 
 Same coordinates as snooker (mr147.snooker.table): metres, (0, 0) at the centre,
 x along the length, y across. The head end, where you break from, is negative x.
@@ -44,8 +51,8 @@ HEAD_SPOT: Position = (HEAD_STRING_X, 0.0)
 FOOT_SPOT: Position = (TABLE_LENGTH / 4, 0.0)
 
 # Everything the shot chooser and simulator need, in one place.
-POOL_TABLE = GameTable(
-    name="pool",
+AMERICAN_TABLE = POOL_TABLE = GameTable(
+    name="american",
     length=TABLE_LENGTH,
     width=TABLE_WIDTH,
     ball_diameter=BALL_DIAMETER,
@@ -54,11 +61,41 @@ POOL_TABLE = GameTable(
     simulator_style="pool",
 )
 
+# Chinese 8-ball (heyball). The playing area and balls are the same as American pool
+# (tournament tables, e.g. Star and Joy, are 2540 x 1270 mm; the WPA heyball rules say
+# 2540 x 1260 +-9 mm). The pockets are what differ: rounded snooker-style jaws that throw
+# out a ball that clips them, and much tighter openings. No rule book gives the openings,
+# so these are a typical table's (about 85 mm corners) and a guess for the middles:
+# MEASURE THEM on the hall's table.
+CHINESE_CORNER_POCKET_OPENING = 0.085
+CHINESE_MIDDLE_POCKET_OPENING = 0.090
+CHINESE_TABLE = GameTable(
+    name="chinese",
+    length=TABLE_LENGTH,
+    width=TABLE_WIDTH,
+    ball_diameter=BALL_DIAMETER,
+    corner_pocket_opening=CHINESE_CORNER_POCKET_OPENING,
+    middle_pocket_opening=CHINESE_MIDDLE_POCKET_OPENING,
+    simulator_style="pool",
+    jaws="rounded",
+)
+
+TABLES = {"american": AMERICAN_TABLE, "chinese": CHINESE_TABLE}
+
 
 def is_on_table(position: Position, slack: float = 0.0) -> bool:
-    """Could a ball centre be at this position? `slack` allows for measurement error."""
+    """Could a ball centre be at this position? `slack` allows for measurement error.
+
+    A ball hanging in a pocket's jaws sticks out past the cushion line, but it is
+    still on the table.
+    """
     x, y = position
-    return abs(x) <= TABLE_LENGTH / 2 - BALL_RADIUS + slack and abs(y) <= TABLE_WIDTH / 2 - BALL_RADIUS + slack
+    if abs(x) <= TABLE_LENGTH / 2 - BALL_RADIUS + slack and abs(y) <= TABLE_WIDTH / 2 - BALL_RADIUS + slack:
+        return True
+    return any(
+        distance(position, pocket) <= radius + BALL_RADIUS + slack
+        for pocket, radius in zip(POCKETS, (CORNER_POCKET_RADIUS,) * 4 + (MIDDLE_POCKET_RADIUS,) * 2)
+    ) and abs(x) <= TABLE_LENGTH / 2 + slack and abs(y) <= TABLE_WIDTH / 2 + MIDDLE_POCKET_SET_BACK + slack
 
 
 def is_behind_head_string(position: Position) -> bool:

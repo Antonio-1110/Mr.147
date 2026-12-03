@@ -27,6 +27,7 @@ class SimulatedPoolTable:
         cue_arm_error: CueArmError | None = CueArmError(),
         camera_error_m: float = 0.001,
         random_seed: int = 0,
+        motion_fps: float | None = None,
     ):
         self.true_table = starting_table
         self.physics = physics
@@ -35,6 +36,10 @@ class SimulatedPoolTable:
         self.rng = random.Random(random_seed)
         self.shots_played = 0
         self.last_result = None
+        # With motion_fps, each shot also keeps where every ball was, frame by frame (for replays).
+        self.motion_fps = motion_fps
+        self.last_motion: list[dict[str, Position]] = []
+        self.last_shot_played: Shot | None = None
 
     # ---- VisionSystem ----------------------------------------------------------------
 
@@ -53,7 +58,11 @@ class SimulatedPoolTable:
     def play(self, shot: Shot) -> None:
         if self.cue_arm_error is not None:
             shot = self.cue_arm_error.add_to(shot, self.rng)
-        result = self.physics.simulate(self.true_table, shot)
+        self.last_shot_played = shot
+        if self.motion_fps:
+            result, self.last_motion = self.physics.simulate_motion(self.true_table, shot, self.motion_fps)
+        else:
+            result = self.physics.simulate(self.true_table, shot)
         self.last_result = result
         self.true_table = result.final_table
         self.shots_played += 1

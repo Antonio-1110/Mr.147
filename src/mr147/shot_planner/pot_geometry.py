@@ -9,6 +9,11 @@ Ghost ball: to send an object ball towards a pocket, the cue ball must touch it
 from the opposite side. At contact the cue ball's centre is one ball diameter
 behind the object ball, on the line from the pocket through the object ball.
 That spot is the "ghost ball", and the cue ball is aimed at it.
+
+Bank and kick shots use the mirror method for a first guess: to bounce a ball
+off a cushion into a pocket, aim at the pocket's mirror image behind the
+cushion. Real cushions don't bounce like a mirror (speed, spin and the cushion
+itself change the angle), so the planner then corrects the aim in the simulator.
 """
 
 import math
@@ -36,6 +41,19 @@ class PotOption:
     aim_direction_deg: float  # cue ball towards the ghost ball
     cut_angle_deg: float  # 0 = dead straight
     ease: float  # 0..1, higher is easier
+    # Combination shots: the cue ball hits `target`, which knocks `combination_onto`
+    # into the pocket. None for an ordinary pot.
+    combination_onto: str | None = None
+    target_heads_to: Position | None = None  # where `target` must go (the combination's ghost ball)
+    # "pot", "combination", "bank" (object ball off a cushion into the pocket) or
+    # "kick" (cue ball off a cushion onto the object ball).
+    kind: str = "pot"
+    cushion_point: Position | None = None  # bank/kick: where the ball should meet the cushion (mirror guess)
+
+    @property
+    def potted_ball(self) -> str:
+        """The ball that should drop."""
+        return self.combination_onto or self.target
 
 
 # ---- small geometry helpers ----------------------------------------------------------
@@ -155,6 +173,269 @@ def all_pot_options(
                 options.append(option)
     options.sort(key=lambda option: option.ease, reverse=True)
     return options
+
+
+# Combinations are harder than they look on paper: two contacts, each with its own error.
+MAX_COMBINATION_CUT_DEG = 40.0  # first ball onto the second
+MAX_COMBINATION_GAP = 0.9  # metres the first ball may travel before it reaches the second
+COMBINATION_PENALTY = 0.5
+
+
+def combination_option(
+    table: TableState, first: str, second: str, pocket_index: int, pocket: Position, game: GameTable = SNOOKER_TABLE
+) -> PotOption | None:
+    """Hit `first`, which sends `second` into this pocket. None if it doesn't look playable."""
+    cue_ball = table.positions[game.cue_ball]
+    a, b = table.positions[first], table.positions[second]
+    d = game.ball_diameter
+    if not _can_enter_pocket(b, pocket, game):
+        return None
+    ghost_b = ghost_ball_position(b, pocket, d)  # where `first` must be when it touches `second`
+    if distance(a, ghost_b) > MAX_COMBINATION_GAP or distance(a, ghost_b) < 1e-6:
+        return None
+    cut_b = abs(angle_between_deg(direction_deg(a, ghost_b), direction_deg(b, pocket)))
+    if cut_b > MAX_COMBINATION_CUT_DEG:
+        return None
+    ghost_a = ghost_ball_position(a, ghost_b, d)  # where the cue ball must be when it touches `first`
+    aim = direction_deg(cue_ball, ghost_a)
+    cut_a = abs(angle_between_deg(aim, direction_deg(a, ghost_b)))
+    if cut_a > MAX_CUT_ANGLE_DEG - 20:
+        return None
+    others = table.positions_except(game.cue_ball, first, second)
+    if not path_is_clear(b, pocket, others + [a], d):
+        return None
+    if not path_is_clear(a, ghost_b, others, d):
+        return None
+    if not path_is_clear(cue_ball, ghost_a, others + [b], d):
+        return None
+    travel = distance(cue_ball, ghost_a) + distance(a, ghost_b)
+    ease = (
+        COMBINATION_PENALTY
+        * math.cos(math.radians(cut_a)) ** 1.5
+        * math.cos(math.radians(cut_b)) ** 2
+        / (1.0 + 0.5 * travel + 1.0 * distance(b, pocket))
+    )
+    if _cue_ball_near_cushion(cue_ball, game):
+        ease *= 0.6
+    return PotOption(first, pocket_index, aim, cut_a, ease, combination_onto=second, target_heads_to=ghost_b,
+                     kind="combination")
+
+
+def all_combination_options(
+    table: TableState, firsts: Iterable[str], onto: Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE
+) -> list[PotOption]:
+    """Every sensible combination: hit one of `firsts`, pot one of `onto`. Easiest first."""
+    onto = [b for b in onto if b in table.positions]
+    options = []
+    for first in firsts:
+        if first not in table.positions:
+            continue
+        for second in onto:
+            if second == first:
+                continue
+            for pocket_index, pocket in enumerate(pockets):
+                option = combination_option(table, first, second, pocket_index, pocket, game)
+                if option is not None:
+                    options.append(option)
+    options.sort(key=lambda option: option.ease, reverse=True)
+    return options
+
+
+# ---- banks and kicks ------------------------------------------------------------------
+#
+# A cushion is described by the line a ball's centre is on when it touches it:
+# (axis, value) means "coordinate `axis` equals `value`" (axis 0 = x, along the length).
+# The first guess is the mirror rule (the ball leaves at the angle it came in). In the
+# simulator, as on a real table, a rolling ball comes off "long" (wider than the mirror)
+# at slow speed and nearer the mirror when hit hard, so the planner tunes the aim there.
+
+BANK_PENALTY = 0.5  # one more contact (the cushion) to get right
+KICK_PENALTY = 0.35  # the cue ball's spin changes the rebound, and the cut is judged off the cushion
+MAX_BANK_INCIDENCE_DEG = 65.0  # steeper (more glancing) banks are too unpredictable
+POCKET_CLEARANCE = 0.12  # metres: the cushion point must be this far from a pocket's mouth
+_POCKET_ON_CUSHION = 0.2  # a pocket this close to a cushion's line is on that cushion: no bank into it off that cushion
+
+
+def cushion_lines(game: GameTable) -> list[tuple[int, float]]:
+    """The four cushions, as (axis, value) of the ball-centre line."""
+    x, y = game.length / 2 - game.ball_radius, game.width / 2 - game.ball_radius
+    return [(0, -x), (0, x), (1, -y), (1, y)]
+
+
+def pocket_mouth(pocket: Position, game: GameTable) -> Position:
+    """The middle of the pocket's opening, between the cushion noses.
+
+    A ball coming in at an angle (as banks often do) must pass through the mouth;
+    the simulator's pocket centre sits further back, behind the jaws.
+    """
+    sx, sy = math.copysign(1.0, pocket[0]), math.copysign(1.0, pocket[1])
+    if abs(pocket[0]) < 0.1 * game.length:  # middle pocket
+        return (pocket[0], sy * game.width / 2)
+    half = game.corner_pocket_opening / (2 * math.sqrt(2))
+    return (sx * (game.length / 2 - half), sy * (game.width / 2 - half))
+
+
+def mirror(point: Position, cushion: tuple[int, float]) -> Position:
+    """The point's mirror image behind the cushion."""
+    axis, value = cushion
+    p = list(point)
+    p[axis] = 2 * value - p[axis]
+    return (p[0], p[1])
+
+
+def _cushion_crossing(start: Position, end: Position, cushion: tuple[int, float]) -> Position | None:
+    """Where the straight line from start to end crosses the cushion's line, if it does in between."""
+    axis, value = cushion
+    span = end[axis] - start[axis]
+    if abs(span) < 1e-9:
+        return None
+    t = (value - start[axis]) / span
+    if not 0.0 < t < 1.0:
+        return None
+    return (start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1]))
+
+
+def _cushion_point_is_playable(point: Position, cushion: tuple[int, float], pockets: list[Position]) -> bool:
+    """Not in a pocket's mouth (a ball sent there would drop or rattle, not bounce)."""
+    return all(
+        distance(point, pocket) > POCKET_CLEARANCE + _distance_to_line(pocket, cushion)
+        for pocket in pockets
+        if _distance_to_line(pocket, cushion) < _POCKET_ON_CUSHION
+    )
+
+
+def _distance_to_line(point: Position, cushion: tuple[int, float]) -> float:
+    axis, value = cushion
+    return abs(point[axis] - value)
+
+
+def _incidence_deg(start: Position, cushion_point: Position, cushion: tuple[int, float]) -> float:
+    """Angle between the ball's path into the cushion and straight in (0 = straight in)."""
+    axis, _ = cushion
+    dx, dy = cushion_point[0] - start[0], cushion_point[1] - start[1]
+    along, into = (dy, dx) if axis == 0 else (dx, dy)
+    return math.degrees(math.atan2(abs(along), abs(into)))
+
+
+def bank_option(
+    table: TableState, target: str, pocket_index: int, pocket: Position, cushion: tuple[int, float],
+    game: GameTable = SNOOKER_TABLE, pockets: list[Position] | None = None,
+) -> PotOption | None:
+    """Bank `target` off this cushion into this pocket. None if it doesn't look playable."""
+    if _distance_to_line(pocket, cushion) < _POCKET_ON_CUSHION:
+        return None
+    cue_ball = table.positions[game.cue_ball]
+    object_ball = table.positions[target]
+    d = game.ball_diameter
+    mouth = pocket_mouth(pocket, game)
+    point = _cushion_crossing(object_ball, mirror(mouth, cushion), cushion)
+    if point is None or not _cushion_point_is_playable(point, cushion, pockets or [pocket]):
+        return None
+    incidence = _incidence_deg(object_ball, point, cushion)
+    if incidence > MAX_BANK_INCIDENCE_DEG or not _can_enter_pocket(point, pocket, game):
+        return None
+
+    ghost = ghost_ball_position(object_ball, point, d)
+    aim = direction_deg(cue_ball, ghost)
+    cut = abs(angle_between_deg(aim, direction_deg(object_ball, point)))
+    if cut > MAX_CUT_ANGLE_DEG - 20:
+        return None
+    obstacles = table.positions_except(game.cue_ball, target)
+    if not (path_is_clear(cue_ball, ghost, obstacles, d)
+            and path_is_clear(object_ball, point, obstacles, d)
+            and path_is_clear(point, mouth, obstacles, d)):
+        return None
+
+    travel = distance(object_ball, point) + distance(point, mouth)
+    ease = (
+        BANK_PENALTY
+        * math.cos(math.radians(cut)) ** 1.5
+        * math.cos(math.radians(incidence)) ** 0.5
+        / (1.0 + 0.5 * distance(cue_ball, ghost) + 1.0 * travel)
+    )
+    if _cue_ball_near_cushion(cue_ball, game):
+        ease *= 0.6
+    return PotOption(target, pocket_index, aim, cut, ease, target_heads_to=point, kind="bank", cushion_point=point)
+
+
+def kick_option(
+    table: TableState, target: str, pocket_index: int, pocket: Position, cushion: tuple[int, float],
+    game: GameTable = SNOOKER_TABLE, pockets: list[Position] | None = None,
+) -> PotOption | None:
+    """Send the cue ball off this cushion onto `target`, potting it in this pocket."""
+    cue_ball = table.positions[game.cue_ball]
+    object_ball = table.positions[target]
+    d = game.ball_diameter
+    if not _can_enter_pocket(object_ball, pocket, game):
+        return None
+    ghost = ghost_ball_position(object_ball, pocket, d)
+    point = _cushion_crossing(cue_ball, mirror(ghost, cushion), cushion)
+    if point is None or not _cushion_point_is_playable(point, cushion, pockets or [pocket]):
+        return None
+    if _incidence_deg(cue_ball, point, cushion) > MAX_BANK_INCIDENCE_DEG:
+        return None
+    cut = abs(angle_between_deg(direction_deg(point, ghost), direction_deg(object_ball, pocket)))
+    if cut > MAX_CUT_ANGLE_DEG - 30:
+        return None
+    obstacles = table.positions_except(game.cue_ball, target)
+    if not (path_is_clear(cue_ball, point, obstacles + [object_ball], d)
+            and path_is_clear(point, ghost, obstacles, d)
+            and path_is_clear(object_ball, pocket, obstacles, d)):
+        return None
+    travel = distance(cue_ball, point) + distance(point, ghost)
+    ease = KICK_PENALTY * math.cos(math.radians(cut)) ** 2 / (1.0 + 0.5 * travel + 1.0 * distance(object_ball, pocket))
+    return PotOption(target, pocket_index, direction_deg(cue_ball, point), cut, ease, kind="kick", cushion_point=point)
+
+
+def _all_cushion_options(option_maker, table, targets, pockets, game) -> list[PotOption]:
+    options = []
+    for target in targets:
+        if target not in table.positions:
+            continue
+        for pocket_index, pocket in enumerate(pockets):
+            for cushion in cushion_lines(game):
+                option = option_maker(table, target, pocket_index, pocket, cushion, game, pockets)
+                if option is not None:
+                    options.append(option)
+    options.sort(key=lambda option: option.ease, reverse=True)
+    return options
+
+
+def all_bank_options(
+    table: TableState, targets: Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE
+) -> list[PotOption]:
+    """Every sensible one-cushion bank of any of these balls, easiest first."""
+    return _all_cushion_options(bank_option, table, targets, pockets, game)
+
+
+def all_kick_options(
+    table: TableState, targets: Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE
+) -> list[PotOption]:
+    """Every sensible one-cushion kick (cue ball off a cushion first) of any of these balls, easiest first."""
+    return _all_cushion_options(kick_option, table, targets, pockets, game)
+
+
+def bank_aim_error_deg(first_ball_path, mouth: Position) -> float | None:
+    """How far a bank's object ball came off the cushion from the line to the pocket, in degrees.
+
+    `mouth` is the middle of the pocket's opening (pocket_mouth()).
+    `first_ball_path` is ShotResult.first_ball_path. The object ball's direction is
+    read once its spin has settled after the cushion (it curves for a moment while its
+    spin catches up). None if it didn't go straight to a cushion (hit another ball,
+    went in directly, or stopped short).
+    """
+    after_hit = [e for e in first_ball_path[1:] if e[0] != "motion"]
+    if not after_hit or after_hit[0][0] != "cushion":
+        return None
+    k = next(i for i, e in enumerate(first_ball_path) if i > 0 and e[0] == "cushion")
+    _, where, heading = first_ball_path[k]
+    for what, position, direction in first_ball_path[k + 1:]:
+        if what != "motion" or direction is None:
+            break
+        where, heading = position, direction
+    if heading is None:
+        return None
+    return angle_between_deg(direction_deg(where, mouth), heading)
 
 
 def next_pot_ease(

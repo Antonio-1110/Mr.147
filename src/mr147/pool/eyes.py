@@ -1,0 +1,139 @@
+"""The pool robot's eyes in simulation: a head camera looking at the simulated table.
+
+    simulated table  ->  rendered picture from head height  ->  ball finder
+                     ->  table positions (pockets pin the camera)  ->  table memory
+
+Like a player, the robot walks to a spot by the rail before each look, from where
+it can see the balls it last saw (and at least 3 pockets), then walks round to the
+other side and looks again; the two looks are merged. No camera above the table.
+
+    finder="rendered"  a stand-in finder that reads the renderer's own boxes (with a
+                       little noise), to test everything else without a trained model
+    finder=FILE.pt     your trained YOLO finder (needs `uv sync --extra train`);
+                       reader=FILE.pt adds the close-up number reader
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from mr147.interfaces.vision import DetectionFrame, ViewRequest
+from mr147.pool.simulated_table import SimulatedPoolTable
+
+
+@dataclass
+class LookRecord:
+    """One picture the robot took, kept for the replay page."""
+
+    image: np.ndarray  # RGB
+    boxes: list  # (name, (x1, y1, x2, y2), confidence)
+    eye: tuple[float, float, float]  # where the camera really was (table coordinates)
+    pockets_used: int
+    why: str  # "main", "other side", "closer look"
+
+
+@dataclass
+class EyesLog:
+    """Every look, grouped by robot turn (one observe() plus any closer looks)."""
+
+    turns: list[list[LookRecord]] = field(default_factory=list)
+    frames: list[DetectionFrame] = field(default_factory=list)  # what vision reported each turn
+
+
+class WalkingEyes:
+    """VisionSystem: walk to a good spot, look from both sides, report where the balls are."""
+
+    def __init__(self, vision, camera, start_pose, keep_pictures: bool = True, picture_width: int = 640):
+        self.vision = vision  # CameraVision
+        self.camera = camera  # SimCamera
+        self.start_pose = start_pose
+        self.keep_pictures = keep_pictures
+        self.picture_width = picture_width
+        self.log = EyesLog()
+        self._last_seen: list[tuple[float, float]] = []
+        self._last_cue: tuple[float, float] | None = None
+
+    def observe(self, in_play: Sequence[str] | None = None) -> DetectionFrame:
+        # Stand behind one end of the table, at full height: from there 4 or more pockets
+        # are always in view, so the camera position can be pinned down. (A spot picked
+        # only to be near the balls sometimes saw 2 pockets, and every ball came out
+        # several centimetres off.) Then CameraVision walks round to the other end.
+        pose = self.start_pose
+        cue = self._last_cue
+        if cue is not None and cue[0] > 0:  # walk to the end nearer the cue ball, like a player
+            pose = _walk_round_pose(pose)
+        self.camera.move_to(pose)
+        frame = self.vision.observe(in_play)
+        self._record(new_turn=True)
+        return frame
+
+    def request_better_view(self, request: ViewRequest) -> DetectionFrame:
+        frame = self.vision.request_better_view(request)
+        self._record(new_turn=False)
+        return frame
+
+    def _record(self, new_turn: bool) -> None:
+        if new_turn:  # observe(): the main look and the one from the other side
+            self.log.turns.append([])
+            looks = [(look, "main" if i == 0 else "other side") for i, look in enumerate(self.vision.looks)]
+        else:  # a closer look at something memory wasn't sure about
+            looks = [(self.vision.looks[-1], "closer look")]
+        self.log.turns[-1].extend(self._record_look(look, why) for look, why in looks)
+        frame = self.vision.last_look.frame
+        self.log.frames.append(frame)
+        self._last_seen = [d.position for d in frame.detections] or self._last_seen
+        cue = [d.position for d in frame.detections if str(d.colour) == "white"]
+        self._last_cue = cue[0] if cue else self._last_cue
+
+    def _record_look(self, look, why: str) -> LookRecord:
+        image = look.image
+        scale = 1.0
+        if self.keep_pictures and image.shape[1] > self.picture_width:
+            import cv2
+
+            scale = self.picture_width / image.shape[1]
+            image = cv2.resize(image, (self.picture_width, round(image.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+        boxes = [(d.name, tuple(float(v) * scale for v in d.box), float(d.confidence)) for d in look.pixel_detections]
+        eye = tuple(float(v) for v in look.pose_fit.camera.position)
+        return LookRecord(image if self.keep_pictures else np.zeros((1, 1, 3), np.uint8), boxes, eye,
+                          int(look.pose_fit.landmarks_used), why)
+
+
+def _walk_round_pose(pose):
+    """The same spot at the other end of the table (turned half way round the centre)."""
+    from mr147.vision.scene import CameraPose
+
+    def turn(p):
+        return (-p[0], -p[1], p[2])
+
+    return CameraPose(turn(pose.pos), turn(pose.look_at), pose.fov_h, pose.roll)
+
+
+def robot_eyes(table: SimulatedPoolTable, finder: str = "rendered", reader: str | None = None,
+               ball_set: str = "modern", seed: int = 0, width: int = 1280, height: int = 720,
+               camera_effects_on: bool = True, renderer=None) -> WalkingEyes:
+    """The real vision chain looking at the simulated pool table through a rendered head camera."""
+    from mr147.vision.camera_vision import CameraVision
+    from mr147.vision.pool_balls import PoolBallStyle
+    from mr147.vision.scene import CameraPose, Renderer, random_look
+    from mr147.vision.sim_camera import PerfectDetector, SimCamera
+    from mr147.vision.table import POOL
+
+    rng = np.random.default_rng(seed)
+    look = random_look(rng, POOL)
+    look.pool_balls = PoolBallStyle.random(rng, ball_set=ball_set)  # the hall's set (Tony's: modern)
+    renderer = renderer or Renderer(width, height, seed=seed)  # Panda3D allows only one per program
+    # Standing behind the head rail, eyes ~1.6 m above the floor, looking down the table.
+    start = CameraPose((-POOL.length / 2 - 0.45, -0.25, 1.6 - POOL.cloth_height), (0.25, 0.0, 0.0), 65.0)
+    camera = SimCamera(renderer, lambda: table.true_table, start, spec=POOL, look=look, seed=seed,
+                       camera_effects_on=camera_effects_on)
+    if finder == "rendered":
+        detector = PerfectDetector(camera, seed=seed)
+    else:
+        from mr147.vision.detector import YoloDetector
+
+        detector = YoloDetector(finder, reader=reader, ball_set=ball_set)
+    return WalkingEyes(CameraVision(camera, detector, spec=POOL), camera, start)

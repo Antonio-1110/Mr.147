@@ -158,3 +158,30 @@ def test_a_legal_shot_resets_the_foul_count():
     game.play(ShotOutcome(first_ball_hit=4, cushion_after_contact=True))  # player 1, legal
     game.play(ShotOutcome(first_ball_hit=None))  # player 0 fouls again
     assert game.fouls_in_a_row == {0: 2, 1: 0}
+
+
+def test_nine_ball_push_out_only_right_after_the_break():
+    from mr147.pool.nine_ball import NineBallGame
+    from mr147.pool.shot import ShotOutcome
+
+    game = NineBallGame()
+    game.play(ShotOutcome(first_ball_hit=1, potted=(4,), balls_to_cushion_on_break=4))
+    assert game.push_out_available
+    game.push_out(ShotOutcome(first_ball_hit=None, potted=(9,)))  # touching nothing is fine
+    assert game.last_foul is None and game.shooter == 0
+    assert game.respot == (9,) and 9 in game.on_table  # the 9 comes back
+    assert not game.push_out_available
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        game.push_out(ShotOutcome(first_ball_hit=None))
+
+
+def test_nine_ball_scratch_on_a_push_out_is_a_foul():
+    from mr147.pool.nine_ball import NineBallGame
+    from mr147.pool.shot import ShotOutcome
+
+    game = NineBallGame()
+    game.play(ShotOutcome(first_ball_hit=1, potted=(4,), balls_to_cushion_on_break=4))
+    game.push_out(ShotOutcome(first_ball_hit=None, potted=(0,)))
+    assert game.last_foul and game.ball_in_hand and game.shooter == 1

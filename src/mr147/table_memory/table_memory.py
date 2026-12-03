@@ -80,7 +80,7 @@ class TableMemory:
         the first look, when anything is possible.
         """
         if self.table is None:
-            return None
+            return list(self.balls.full_set.elements()) if self.balls.start_known else None
         counts = Counter({str(k): v for k, v in self.table.count_by_colour().items()})
         for name in self.balls.spots:  # respotted colours can come back
             if name != self.balls.many:
@@ -154,6 +154,25 @@ class TableMemory:
         self.shots_played += 1
         self._save(frame, potted, shot_number=self.shots_played)
         return FrameCheck(accepted=True, table=self.table, potted=potted)
+
+    def refine(self, frame: DetectionFrame, max_move: float = 0.03) -> TableState:
+        """Better positions from a closer look at a table that hasn't moved.
+
+        Only balls seen again under the same name, within `max_move` of where we had
+        them, are moved. Nothing is added or removed: what is on the table was
+        settled by the last check.
+        """
+        assert self.table is not None, "call first_look() before refine()"
+        if self.balls.many is not None:  # snooker reds share a name: not handled here
+            return self.table
+        positions = dict(self.table.positions)
+        for d in frame.detections:
+            name = str(d.colour)
+            if name in positions and distance(positions[name], d.position) <= max_move:
+                positions[name] = d.position
+        self.table = TableState(positions)
+        self.history[-1] = self.table
+        return self.table
 
     # ---- helpers -----------------------------------------------------------------
 
