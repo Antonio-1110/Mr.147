@@ -44,7 +44,8 @@ def candidate_spots(
                     if behind_head_string and spot[0] >= HEAD_STRING_X:
                         continue
                     trial = table.with_ball_at(game.cue_ball, spot)
-                    option = pot_geometry.pot_option(trial, target, planner.physics.pockets.index(pocket), pocket, game)
+                    option = pot_geometry.pot_option(trial, target, planner.physics.pockets.index(pocket), pocket, game,
+                                                     planner.windows)
                     if option is not None:
                         spots.append((option.ease, spot))
     spots.sort(key=lambda pair: pair[0], reverse=True)
