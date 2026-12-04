@@ -64,3 +64,73 @@ def test_robot_breaks_and_pots_balls_on_a_perfect_table(physics):
     report = robot.run_rack(max_shots=4)
     assert report.shots >= 1
     assert report.balls_potted == 9 - len(robot.game.on_table)
+
+
+class _FixedBreak:
+    """A break planner that always plays the same (bad) break, to test what happens after it."""
+
+    def __init__(self, cue_ball, shot):
+        from mr147.pool.break_shot import BreakPlan
+
+        self._plan = BreakPlan(cue_ball, shot, 0.0, 0.0, 0.0)
+
+    def plan(self, rng=None):
+        return self._plan
+
+
+def _robot_after_bad_break(physics, cue_ball, shot, keep_going, start=None):
+    table = SimulatedPoolTable(start or nine_ball_rack(random.Random(0)), physics, cue_arm_error=None, camera_error_m=0.0)
+    robot = PoolRobot(table, table, table, ShotPlanner(physics, QUICK), "nine", _FixedBreak(cue_ball, shot),
+                      keep_going_after_break=keep_going)
+    return robot, table
+
+
+def test_scratch_on_the_break_ends_the_run_unless_told_to_keep_going(physics):
+    from mr147.interfaces.cue_arm import Shot
+    from mr147.shot_planner import pot_geometry
+
+    # Roll the cue ball straight into the head corner pocket: a scratch that hits nothing.
+    corner = physics.pockets[0]
+    cue_ball = (corner[0] + 0.2, corner[1] + 0.2)
+    scratch = Shot(pot_geometry.direction_deg(cue_ball, corner), 1.0)
+
+    robot, _ = _robot_after_bad_break(physics, cue_ball, scratch, keep_going=False)
+    report = robot.run_rack(max_shots=3)
+    assert report.break_result == "scratch" and report.shots == 1 and report.note.startswith("foul")
+
+    # Balls spread out (as after a real break) so there is a pot from behind the head string.
+    spread = random_pool_table(random.Random(3), list(range(1, 10)))
+    robot, table = _robot_after_bad_break(physics, cue_ball, scratch, keep_going=True, start=spread)
+    placed = []
+    place = table.place_ball
+    table.place_ball = lambda ball, spot: (placed.append((ball, spot)), place(ball, spot))[1]
+    report = robot.run_rack(max_shots=2)
+    assert report.break_result == "scratch"
+    assert report.shots >= 2  # it carried on
+    white_spots = [spot for ball, spot in placed if ball == "white"]
+    assert white_spots[-1][0] < HEAD_STRING_X  # cue ball back behind the head string
+
+
+def test_dry_break_carries_on_when_told_to(physics):
+    from mr147.interfaces.cue_arm import Shot
+    from mr147.pool.table import FOOT_SPOT
+    from mr147.shot_planner import pot_geometry
+
+    cue_ball = (HEAD_STRING_X - 0.03, 0.0)
+    soft = Shot(pot_geometry.direction_deg(cue_ball, FOOT_SPOT), 1.5)  # far too soft to drop anything
+
+    robot, _ = _robot_after_bad_break(physics, cue_ball, soft, keep_going=False)
+    report = robot.run_rack(max_shots=3)
+    assert report.break_result == "dry" and report.shots == 1
+
+    robot, _ = _robot_after_bad_break(physics, cue_ball, soft, keep_going=True)
+    report = robot.run_rack(max_shots=2)
+    assert report.break_result == "dry" and report.balls_on_break == 0
+    assert report.shots >= 2
+
+
+def test_safe_break_scores_keeping_the_cue_ball_up(physics):
+    settings = BreakSettings(cue_ys=(0.0,), speeds=(9.0,), aim_offsets=(0.0,), racks=3, confirm_top=1,
+                             confirm_racks=3, aim_for="safe")
+    plan = BreakPlanner(physics, "nine", settings).plan(random.Random(0))
+    assert 0.0 <= plan.keeps_table <= 1.0 and 0.0 <= plan.score <= 1.1

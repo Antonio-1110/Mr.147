@@ -66,6 +66,10 @@ class Trial:
     leaves_shot: bool  # legal pot and the next ball can be potted from where the cue ball stopped
     nine_on_break: bool
     cue_end: Position | None
+    # No scratch and a pot for the next shot, whether or not anything dropped. What matters
+    # when the robot keeps shooting after a dry break (see robot.PoolRobot keep_going_after_break).
+    safe_and_shot: bool = False
+    unmoved: int = 0  # object balls that stayed within 3 cm of their rack spot (pack not opened)
 
 
 def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float) -> Trial:
@@ -83,17 +87,21 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
     pockets = tuple(physics.pocket_names[i] for i in result.pockets_entered)
     scratch = "white" in potted
     legal = game.last_foul is None and bool(potted) and not scratch
-    leaves = False
-    if legal:
-        if game.is_over:
-            leaves = True
+    has_shot = False
+    if not scratch:
+        if "9" in potted and game.is_over:
+            has_shot = True
         else:
             after = result.final_table
-            target = ball_id(game.ball_on())
+            target = ball_id(min(game.on_table))
             if target in after.positions:
-                leaves = pot_geometry.next_pot_ease(after, [target], physics.pockets, physics.table) > 0
-    return Trial(legal, scratch, potted, pockets, leaves, legal and "9" in potted,
-                 result.final_table.positions.get("white"))
+                has_shot = pot_geometry.next_pot_ease(after, [target], physics.pockets, physics.table) > 0
+    after = result.final_table.positions
+    unmoved = sum(1 for b, p in rack.positions.items()
+                  if b != "white" and b in after and distance(p, after[b]) < 0.03)
+    has_shot = has_shot and unmoved <= 1
+    return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and "9" in potted,
+                 result.final_table.positions.get("white"), has_shot, unmoved)
 
 
 _physics = None
@@ -125,6 +133,8 @@ def summarise(cand: Candidate, trials: list[Trial]) -> dict:
         "pot": sum(t.legal_pot for t in trials) / n,
         "pot_and_shot": sum(t.leaves_shot for t in trials) / n,
         "scratch": sum(t.scratch for t in trials) / n,
+        "safe_and_shot": sum(t.safe_and_shot for t in trials) / n,
+        "pack_stays": sum(t.unmoved > 1 for t in trials) / n,
         "nine": sum(t.nine_on_break for t in trials) / n,
         "pockets": dict(pockets),
         "balls": dict(balls),
@@ -137,7 +147,7 @@ def candidates(full: bool) -> list[Candidate]:
     xs = (HEAD_STRING_X - 0.03, HEAD_STRING_X - 0.30)
     ys = (0.0, 0.25, 0.45, 0.55)
     aims = (-0.6, -0.3, 0.0, 0.3, 0.6)
-    speeds = (7.0, 9.0, 11.0)
+    speeds = (5.0, 7.0, 9.0, 11.0)
     heights = (-0.3, 0.0, 0.25)
     return [Candidate(*c) for c in itertools.product(xs, ys, aims, speeds, heights)]
 
@@ -148,17 +158,21 @@ def main(argv=None):
     ap.add_argument("--gap", type=float, default=0.0005, help="metres between racked balls (0.0005 = half a mm)")
     ap.add_argument("--no-arm-error", action="store_true")
     ap.add_argument("--arm-scale", type=float, default=1.0, help="multiply the arm's error (0.5 = twice as precise)")
+    ap.add_argument("--play-arm", action="store_true",
+                    help="the arm error pool.play uses (0.03 deg, 2%% speed, 0.01 tip) instead of the older 0.08 deg")
     ap.add_argument("--place-error", type=float, default=0.002, help="cue ball placement error, metres (1 sd)")
     ap.add_argument("--full", action="store_true", help="the whole candidate grid (default: 4 for a quick check)")
     ap.add_argument("--only", type=str, default=None, help="JSON list of candidate dicts to test instead")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--rank-by", choices=("pot_and_shot", "safe_and_shot"), default="pot_and_shot",
+                    help="safe_and_shot: no scratch and a pot next, even if nothing dropped")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
     cands = [Candidate(**c) for c in json.load(open(a.only))] if a.only else candidates(a.full)
     seeds = [a.seed * 100_000 + i for i in range(a.racks)]  # same racks for every candidate
-    base = CueArmError()
+    base = CueArmError(0.03, 0.02, 0.01) if a.play_arm else CueArmError()
     arm = None if a.no_arm_error else CueArmError(base.direction_deg * a.arm_scale, base.speed_fraction * a.arm_scale,
                                                   base.tip_offset * a.arm_scale)
     jobs = [(c, seeds, a.gap, arm, a.place_error) for c in cands]
@@ -169,11 +183,11 @@ def main(argv=None):
     else:
         done = [_work(j) for j in jobs]
     rows = [summarise(c, t) for c, t in done]
-    rows.sort(key=lambda r: (r["pot_and_shot"], r["pot"]), reverse=True)
+    rows.sort(key=lambda r: (r[a.rank_by], r["pot"]), reverse=True)
     json.dump({"settings": vars(a), "seconds": time.time() - t0, "rows": rows}, open(a.out, "w"), indent=1)
     for r in rows[:15]:
         print(f"x={r['cue_x']:.2f} y={r['cue_y']:+.2f} aim={r['aim']:+.1f} v={r['speed']:.0f} h={r['height']:+.2f}  "
-              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  scratch {r['scratch']:.0%}  {r['pockets']}")
+              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  pack stays {r['pack_stays']:.0%}  scratch {r['scratch']:.0%}  {r['pockets']}")
     print(f"{len(rows)} candidates x {a.racks} racks in {time.time() - t0:.0f}s")
 
 

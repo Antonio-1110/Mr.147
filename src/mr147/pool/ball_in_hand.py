@@ -18,6 +18,7 @@ from mr147.shot_planner.shot_planner import PlannedShot
 from mr147.table_memory.table_state import TableState
 
 DISTANCES = (0.18, 0.32, 0.5)  # metres behind the ghost ball
+KITCHEN_DISTANCES = DISTANCES + (0.8, 1.1, 1.4, 1.7)  # behind the head string the balls are usually far away
 ANGLES_DEG = (-30.0, -15.0, 0.0, 15.0, 30.0)  # cut angle we leave ourselves
 
 
@@ -37,7 +38,7 @@ def candidate_spots(
             back = math.radians(pot_geometry.direction_deg(pocket, ball))  # from the pocket, through the ball, onwards
             for angle in ANGLES_DEG:
                 a = back + math.radians(angle)
-                for d in DISTANCES:
+                for d in KITCHEN_DISTANCES if behind_head_string else DISTANCES:
                     spot = (ghost[0] + d * math.cos(a), ghost[1] + d * math.sin(a))
                     if not game.is_on_table(spot) or any(distance(spot, o) < game.ball_diameter * 1.05 for o in others):
                         continue

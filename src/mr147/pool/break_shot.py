@@ -38,13 +38,26 @@ from mr147.table_memory.table_state import TableState
 class BreakSettings:
     cue_x: float = HEAD_STRING_X - 0.03  # just behind the head string
     cue_ys: tuple[float, ...] = (-0.45, -0.25, 0.0, 0.25, 0.45)  # across the table (the rail is at +-0.6)
-    speeds: tuple[float, ...] = (8.0, 10.0)  # metres per second
-    aim_offsets: tuple[float, ...] = (-0.4, 0.0, 0.4)  # where on the head ball, in ball radii (0 = full)
+    # 2026-12-04 break study (480 breaks x 60 racks, today's arm error): from the side of the
+    # head string (y +-0.45), 0.6 radii off full on the 1-ball at 11 m/s potted 95% with no
+    # scratches; a soft 5 m/s break almost never scratches either. Both are in the search.
+    speeds: tuple[float, ...] = (5.0, 8.0, 11.0)  # metres per second
+    aim_offsets: tuple[float, ...] = (-0.6, -0.3, 0.0, 0.3, 0.6)  # where on the head ball, in ball radii (0 = full)
     height: float = 0.0  # centre ball (tested: a touch of screw scratched more often)
     racks: int = 12  # racks each candidate is tried on
     confirm_top: int = 3
     confirm_racks: int = 20
     rack_gap: float = 0.0005  # metres: how imperfect a rack is (largest gap between balls)
+    # "pot": best share of "drops a ball AND leaves a shot" (the real rules: a dry break ends the turn).
+    # "safe": best share of "cue ball stays up AND leaves a shot", dropped ball or not. For when
+    # the robot keeps shooting after a dry break, so only a scratch really hurts.
+    aim_for: str = "pot"
+    # A break only counts if it opens the pack: at most this many object balls may stay
+    # within `unmoved_m` of where they were racked. Without this the search picked a thin
+    # clip on the side of the 1 that pots a ball and keeps the cue ball safe but leaves
+    # half the rack untouched, so the run-out stalls on a buried ball a few shots later.
+    max_unmoved_balls: int = 1
+    unmoved_m: float = 0.03
 
 
 @dataclass(frozen=True)
@@ -53,7 +66,7 @@ class BreakPlan:
     shot: Shot
     keeps_table: float  # share of racks where the break was legal and something dropped
     leaves_a_shot: float  # of those: share with a ball to pot next
-    score: float  # keeps_table * leaves_a_shot
+    score: float  # keeps_table * leaves_a_shot ("safe": share up with a shot, + 0.1 x share that dropped a ball)
 
 
 def _new_game(game: str):
@@ -106,9 +119,30 @@ class BreakPlanner:
         direction += math.degrees(math.atan2(offset * r, dist))
         return Shot(direction, speed, height=self.settings.height)
 
+    def _opens_pack(self, before: TableState, after: TableState) -> bool:
+        unmoved = sum(
+            1 for b, p in before.positions.items()
+            if b != "white" and b in after.positions and distance(p, after.positions[b]) < self.settings.unmoved_m
+        )
+        return unmoved <= self.settings.max_unmoved_balls
+
+    def _safe(self, game, result) -> tuple[bool, bool]:
+        """(cue ball stayed on the table, and there is then a pot)."""
+        if "white" in result.potted_ball_ids:
+            return False, False
+        if game.is_over:
+            return True, game.winner == 0
+        after = result.final_table
+        on = game.on_table if isinstance(game, NineBallGame) else None
+        targets = ([ball_id(min(on))] if on else
+                   [ball_id(n) for n in _legal_targets(game)])
+        targets = [t for t in targets if t in after.positions]
+        return True, pot_geometry.next_pot_ease(after, targets, self.physics.pockets, self.physics.table) > 0
+
     def _judge(self, cue_ball: Position, shot: Shot, racks: list[TableState]) -> BreakPlan:
         keeps = 0
         leaves = 0
+        dropped = 0
         for rack in racks:
             table = rack.with_ball_at("white", cue_ball)
             played = shot
@@ -117,6 +151,14 @@ class BreakPlanner:
             result = self.physics.simulate(table, played)
             game = _new_game(self.game)
             game.play(outcome_of(result))
+            if not self._opens_pack(table, result.final_table):
+                continue
+            if self.settings.aim_for == "safe":
+                ok, shot_next = self._safe(game, result)
+                keeps += ok
+                leaves += shot_next
+                dropped += ok and any(b != "white" for b in result.potted_ball_ids)
+                continue
             if game.last_foul is not None or not result.potted_ball_ids:
                 continue
             if game.is_over:  # e.g. the 9 on the break
@@ -131,6 +173,9 @@ class BreakPlanner:
             if pot_geometry.next_pot_ease(after, targets, self.physics.pockets, self.physics.table) > 0:
                 leaves += 1
         n = len(racks)
+        if self.settings.aim_for == "safe":  # keeps = cue ball stayed up; leaves = of those, a shot next
+            # Mostly "cue ball up and a shot next"; a dropped ball breaks ties (one less to pot).
+            return BreakPlan(cue_ball, shot, keeps / n, leaves / keeps if keeps else 0.0, leaves / n + 0.1 * dropped / n)
         keeps_table = keeps / n
         leaves_a_shot = leaves / keeps if keeps else 0.0
         return BreakPlan(cue_ball, shot, keeps_table, leaves_a_shot, keeps_table * leaves_a_shot)
