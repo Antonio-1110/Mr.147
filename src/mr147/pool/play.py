@@ -23,13 +23,14 @@ replay page of the rack (table from above + what the camera saw, shot by shot):
 """
 
 import argparse
+from collections import Counter
 import logging
 import random
 import time
 from pathlib import Path
 
 from mr147.physics import PhysicsSimulator
-from mr147.pool.break_shot import BreakPlanner
+from mr147.pool.break_shot import BreakPlanner, BreakSettings
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
@@ -75,6 +76,11 @@ def main(argv: list[str] | None = None) -> None:
                         help="send object balls through the middle of the pocket opening (default on)")
     parser.add_argument("--position-from-chance", action=argparse.BooleanOptionalAction, default=True,
                         help="judge position by the chance of potting the next ball (default on)")
+    parser.add_argument("--keep-going-after-break", action="store_true",
+                        help="carry on whatever the break does (nothing drops, or a scratch: cue ball behind "
+                             "the head string), to measure the run-out on its own")
+    parser.add_argument("--safe-break", action="store_true",
+                        help="choose the break that keeps the cue ball up and leaves a shot, dropped ball or not")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -137,8 +143,9 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, cue_arm=arm),
-                          line_up=args.camera != "simple")
+        break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
+        robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
+                          line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))
@@ -161,11 +168,17 @@ def main(argv: list[str] | None = None) -> None:
         results.append(report)
         print(
             f"rack {seed}: {'CLEARED' if report.won else 'stopped'}  {report.balls_potted} balls in "
-            f"{report.shots} shots ({report.note}, {time.time() - started:.0f}s)"
+            f"{report.shots} shots ({report.note}, {time.time() - started:.0f}s)  "
+            f"break: {report.break_result}, {report.balls_on_break} down"
         )
     if args.racks > 1:
         cleared = sum(r.won for r in results)
         print(f"\n{cleared} of {len(results)} racks cleared, {sum(r.balls_potted for r in results)} balls potted")
+        breaks = Counter(r.break_result for r in results)
+        print("breaks: " + ", ".join(f"{k} {v}" for k, v in sorted(breaks.items())))
+        for kind in sorted(breaks):
+            group = [r for r in results if r.break_result == kind]
+            print(f"  after a {kind} break: {sum(r.won for r in group)} of {len(group)} cleared")
 
 
 if __name__ == "__main__":

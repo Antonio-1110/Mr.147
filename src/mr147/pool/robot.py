@@ -29,7 +29,7 @@ from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
 from mr147.pool.shot_goals import eight_ball_goal, nine_ball_goal
-from mr147.pool.table import Position, respot_position
+from mr147.pool.table import HEAD_SPOT, Position, respot_position
 from mr147.shot_planner import ShotPlanner
 from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, FrameCheck, TableMemory
 
@@ -48,6 +48,8 @@ class RunReport:
     shots: int
     won: bool  # potted the 9 / the 8 legally
     note: str
+    break_result: str = ""  # "potted", "dry" (nothing dropped) or "scratch"
+    balls_on_break: int = 0
 
 
 class PoolRobot:
@@ -61,6 +63,7 @@ class PoolRobot:
         break_planner: BreakPlanner | None = None,
         better_views_before_giving_up: int = 3,
         line_up: bool = False,
+        keep_going_after_break: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -75,6 +78,11 @@ class PoolRobot:
         # cue ball and the balls the shot depends on, then plan again on the better positions.
         # Worth it with a real camera (closer looks are sharper); pointless with the simple one.
         self.line_up = line_up
+        # To measure the run-out on its own: whatever the break does (nothing drops, or the cue
+        # ball goes in), the robot carries on from where the balls lie. After a scratch it puts
+        # the cue ball behind the head string, like ball in hand in the kitchen.
+        self.keep_going_after_break = keep_going_after_break
+        self._hand_in_kitchen = False
         self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
         self.game = NineBallGame() if game == "nine" else EightBallGame()
         self.balls_potted = 0
@@ -93,12 +101,29 @@ class PoolRobot:
         self.hand.place_ball("white", plan.cue_ball)
         self.cue_arm.play(plan.shot)
         note = self._after_shot(first_ball_hit=None, aimed_pocket=None, is_break=True)
+        scratched = "white" not in self.memory.table.positions
+        break_result = "scratch" if scratched else ("potted" if self.balls_potted else "dry")
+        balls_on_break = self.balls_potted
+        if note is not None and self.keep_going_after_break and not self.game.is_over:
+            log.info("break: %s; carrying on anyway (break left out of the run)", note)
+            self._carry_on_after_break(scratched)
+            note = None
 
         while note is None and self.shots < max_shots:
             note = self._play_one_shot()
-        report = RunReport(self.balls_potted, self.shots, self.game.winner == 0, note or "shot limit")
+        report = RunReport(self.balls_potted, self.shots, self.game.winner == 0, note or "shot limit",
+                           break_result, balls_on_break)
         log.info("run over: %d balls in %d shots (%s)", report.balls_potted, report.shots, report.note)
         return report
+
+    def _carry_on_after_break(self, scratched: bool) -> None:
+        """Forget the break's foul or miss: the robot plays on, and may push out as after a legal break."""
+        game = self.game
+        game.shooter, game.last_foul, game.ball_in_hand = 0, None, False
+        game.fouls_in_a_row[0] = 0
+        if hasattr(game, "push_out_available"):
+            game.push_out_available = True
+        self._hand_in_kitchen = scratched
 
     # ---- one shot ----------------------------------------------------------------------
 
@@ -108,7 +133,20 @@ class PoolRobot:
     def _play_one_shot(self) -> str | None:
         table = self.memory.table
         goal = self._goal()
-        if self.game.ball_in_hand:
+        placed = None
+        if self._hand_in_kitchen:  # scratched on the break: cue ball goes behind the head string
+            self._hand_in_kitchen = False
+            placed = place_and_plan(table, goal, self.planner, behind_head_string=True)
+            if placed is None:  # nothing to pot from there: put it on the head spot and push out
+                self.hand.place_ball("white", HEAD_SPOT)
+                self._look(first=False)
+                table = self.memory.table
+            else:
+                self.game.push_out_available = False  # it is ball in hand now, not a push out
+        if placed is not None:
+            spot, plan = placed
+            self.hand.place_ball("white", spot)
+        elif self.game.ball_in_hand:
             placed = place_and_plan(table, goal, self.planner)
             if placed is None:
                 return "ball in hand, but no pot anywhere"
