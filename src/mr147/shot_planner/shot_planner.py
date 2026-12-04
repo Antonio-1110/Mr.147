@@ -46,6 +46,7 @@ from dataclasses import dataclass, field, replace
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator, ShotResult
 from mr147.shot_planner import pot_geometry
+from mr147.shot_planner.pocket_window import PocketWindows
 from mr147.shot_planner.pot_geometry import PotOption
 from mr147.shot_planner.shot_goal import ShotGoal
 from mr147.shot_planner.table_openness import ball_is_tied_up, table_openness
@@ -104,6 +105,12 @@ class PlannerSettings:
     # geometry check alone is often fooled: kisses, throw, jaws). If not, the shot's
     # score is multiplied by this. 1.0 switches the check off.
     no_real_next_shot_factor: float = 1.0
+    # Send the object ball through the middle of the pocket's opening as seen from the
+    # ball (pocket_window.py), not at the simulator's pocket centre behind the jaws.
+    aim_through_mouth: bool = True
+    # Judge where the cue ball stops by the real chance of potting the next ball from
+    # there (pocket_window.pot_chance), not the rough ease score. Needs aim_through_mouth.
+    position_from_chance: bool = True
 
 
 @dataclass(frozen=True)
@@ -185,6 +192,7 @@ class ShotPlanner:
     def __init__(self, physics: PhysicsSimulator, settings: PlannerSettings | None = None):
         self.physics = physics
         self.settings = settings or PlannerSettings()
+        self.windows = PocketWindows(physics) if self.settings.aim_through_mouth else None
         self.last_search: PlanSearch | None = None  # what the latest plan_for() looked at
 
     def plan(
@@ -209,7 +217,8 @@ class ShotPlanner:
         self._openness_weight = self.settings.openness_weight * (1.0 - openness_now)
         self._tied_up = self._tied_up_balls(table, goal)
 
-        pots = pot_geometry.all_pot_options(table, goal.targets, self.physics.pockets, self.physics.table)
+        pots = pot_geometry.all_pot_options(
+            table, goal.targets, self.physics.pockets, self.physics.table, self.windows)
         pots = pots[: self.settings.pot_options_to_try]
         if goal.combination_onto is not None and self.settings.combinations_to_try:
             combos = pot_geometry.all_combination_options(
@@ -267,7 +276,7 @@ class ShotPlanner:
                 if result.potted_ball_ids or result.cue_ball_hits or cue not in result.final_table.positions:
                     continue
                 ease = pot_geometry.next_pot_ease(result.final_table, goal.targets, self.physics.pockets,
-                                                  self.physics.table)
+                                                  self.physics.table, self.windows)
                 if ease > best_ease:
                     best, best_ease = (shot, result), ease
         if best is None:
@@ -287,7 +296,8 @@ class ShotPlanner:
     def _next_shot_exists(self, table: TableState, targets: list[str]) -> bool:
         """Can one of `targets` really be potted from here (perfect simulation, a few tries)?"""
         cue = self.physics.table.cue_ball
-        pots = pot_geometry.all_pot_options(table, targets, self.physics.pockets, self.physics.table)[:4]
+        pots = pot_geometry.all_pot_options(
+            table, targets, self.physics.pockets, self.physics.table, self.windows)[:4]
         for pot in pots:
             for speed in (1.0, 2.0):
                 direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
@@ -413,9 +423,18 @@ class ShotPlanner:
 
         table_after = goal.respot(result.final_table, result)
         next_targets = goal.next_targets(result, table_after)
-        position = pot_geometry.next_pot_ease(table_after, next_targets, self.physics.pockets, self.physics.table)
+        position = self._next_position(table_after, next_targets)
         splits = any(b in self._tied_up for b in result.cue_ball_hits[1:])
         return _Candidate(pot, shot, result, table_after, position, self._openness(table_after, goal), splits)
+
+    def _next_position(self, table_after: TableState, next_targets) -> float:
+        """How good the cue ball's position is for the next pot: its chance, or the rough ease score."""
+        if self.windows is not None and self.settings.position_from_chance:
+            u = self.settings.uncertainty
+            return pot_geometry.next_pot_chance(table_after, next_targets, self.physics.pockets, self.physics.table,
+                                                self.windows, u.cue_arm.direction_deg, u.camera_error_m)
+        return pot_geometry.next_pot_ease(table_after, next_targets, self.physics.pockets, self.physics.table,
+                                          self.windows)
 
     def _openness(self, table_after: TableState, goal: ShotGoal) -> float:
         if goal.balls_to_clear is None:
@@ -475,7 +494,7 @@ class ShotPlanner:
             went_in += 1
             table_after = goal.respot(result.final_table, result)
             next_targets = goal.next_targets(result, table_after)
-            ease = pot_geometry.next_pot_ease(table_after, next_targets, self.physics.pockets, self.physics.table)
+            ease = self._next_position(table_after, next_targets)
             continues += ease > 0
             next_ease_when_in.append(ease)
             openness_when_in.append(self._openness(table_after, goal))

@@ -71,6 +71,10 @@ def main(argv: list[str] | None = None) -> None:
                         help="9-ball: also plan combination shots (default on)")
     parser.add_argument("--banks", action=argparse.BooleanOptionalAction, default=True,
                         help="also plan bank shots, and kicks when there is no direct pot (default on)")
+    parser.add_argument("--aim-through-mouth", action=argparse.BooleanOptionalAction, default=True,
+                        help="send object balls through the middle of the pocket opening (default on)")
+    parser.add_argument("--position-from-chance", action=argparse.BooleanOptionalAction, default=True,
+                        help="judge position by the chance of potting the next ball (default on)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -103,6 +107,8 @@ def main(argv: list[str] | None = None) -> None:
             settings.position_weight = args.position_weight
         if not args.combinations:
             settings.combinations_to_try = 0
+        settings.aim_through_mouth = args.aim_through_mouth
+        settings.position_from_chance = args.position_from_chance
         if not args.banks:
             settings.banks_to_try = settings.kicks_to_try = 0
         table = SimulatedPoolTable(

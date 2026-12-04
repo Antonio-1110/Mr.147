@@ -20,11 +20,15 @@ import math
 from dataclasses import dataclass
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from mr147.game_table import GameTable
 from mr147.snooker.balls import Colour
 from mr147.snooker.table import SNOOKER_TABLE, Position, distance
 from mr147.table_memory.table_state import TableState
+
+if TYPE_CHECKING:
+    from mr147.shot_planner.pocket_window import PocketWindows
 
 # Pots harder than these are not considered.
 MAX_CUT_ANGLE_DEG = 80.0
@@ -49,6 +53,10 @@ class PotOption:
     # "kick" (cue ball off a cushion onto the object ball).
     kind: str = "pot"
     cushion_point: Position | None = None  # bank/kick: where the ball should meet the cushion (mirror guess)
+    # Direct pots planned with pocket windows: how many degrees either side of the
+    # aim line the object ball may go and still drop (pocket_window.py).
+    window_half_width_deg: float | None = None
+    cue_to_ghost: float | None = None  # metres the cue ball travels to the contact point
 
     @property
     def potted_ball(self) -> str:
@@ -123,9 +131,14 @@ def _cue_ball_near_cushion(cue_ball: Position, game: GameTable) -> bool:
 
 
 def pot_option(
-    table: TableState, target: str, pocket_index: int, pocket: Position, game: GameTable = SNOOKER_TABLE
+    table: TableState, target: str, pocket_index: int, pocket: Position, game: GameTable = SNOOKER_TABLE,
+    windows: "PocketWindows | None" = None,
 ) -> PotOption | None:
-    """How to pot `target` into this pocket from where the cue ball is. None if impossible."""
+    """How to pot `target` into this pocket from where the cue ball is. None if impossible.
+
+    With `windows`, the object ball is sent through the middle of the pocket's opening
+    as seen from where it sits, not at the simulator's pocket centre (behind the jaws).
+    """
     cue_ball = table.positions[game.cue_ball]
     object_ball = table.positions[target]
     obstacles = table.positions_except(game.cue_ball, target)
@@ -134,9 +147,16 @@ def pot_option(
     if not _can_enter_pocket(object_ball, pocket, game):
         return None
 
-    ghost = ghost_ball_position(object_ball, pocket, d)
+    heads_to = None
+    window = None
+    if windows is not None:
+        window = windows.window(object_ball, pocket_index)
+        if window is None:
+            return None
+        heads_to = window.target(object_ball, distance(object_ball, pocket))
+    ghost = ghost_ball_position(object_ball, heads_to or pocket, d)
     aim = direction_deg(cue_ball, ghost)
-    cut = abs(angle_between_deg(aim, direction_deg(object_ball, pocket)))
+    cut = abs(angle_between_deg(aim, direction_deg(object_ball, heads_to or pocket)))
     if cut > MAX_CUT_ANGLE_DEG:
         return None
 
@@ -151,11 +171,14 @@ def pot_option(
     ease = math.cos(math.radians(cut)) ** 1.5 / (1.0 + 0.5 * cue_to_ghost + 1.0 * object_to_pocket)
     if _cue_ball_near_cushion(cue_ball, game):
         ease *= 0.6
-    return PotOption(target, pocket_index, aim, cut, ease)
+    return PotOption(target, pocket_index, aim, cut, ease, target_heads_to=heads_to,
+                     window_half_width_deg=window.half_width_deg if heads_to is not None else None,
+                     cue_to_ghost=cue_to_ghost)
 
 
 def all_pot_options(
-    table: TableState, targets: Colour | Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE
+    table: TableState, targets: Colour | Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE,
+    windows: "PocketWindows | None" = None,
 ) -> list[PotOption]:
     """Every sensible pot of any of these balls, easiest first.
 
@@ -168,7 +191,7 @@ def all_pot_options(
         if target not in table.positions:
             continue
         for pocket_index, pocket in enumerate(pockets):
-            option = pot_option(table, target, pocket_index, pocket, game)
+            option = pot_option(table, target, pocket_index, pocket, game, windows)
             if option is not None:
                 options.append(option)
     options.sort(key=lambda option: option.ease, reverse=True)
@@ -443,6 +466,7 @@ def next_pot_ease(
     next_targets: Colour | Iterable[str] | None,
     pockets: list[Position],
     game: GameTable = SNOOKER_TABLE,
+    windows: "PocketWindows | None" = None,
 ) -> float:
     """How good the cue ball's position is for potting one of `next_targets` (0..1).
 
@@ -450,5 +474,38 @@ def next_pot_ease(
     """
     if next_targets is None:  # the last ball: nothing to play position for
         return 1.0
-    options = all_pot_options(table, next_targets, pockets, game)
+    options = all_pot_options(table, next_targets, pockets, game, windows)
     return options[0].ease if options else 0.0
+
+
+def next_pot_chance(
+    table: TableState,
+    next_targets: Colour | Iterable[str] | None,
+    pockets: list[Position],
+    game: GameTable,
+    windows: "PocketWindows",
+    aim_error_deg: float,
+    camera_error_m: float,
+) -> float:
+    """The chance of potting one of `next_targets` from where the cue ball is (0..1).
+
+    Like next_pot_ease, but a real chance (pocket_window.pot_chance), so that a
+    position that leaves a 95% pot is worth more than one leaving a 70% pot.
+    """
+    if next_targets is None:
+        return 1.0
+    from mr147.shot_planner.pocket_window import pot_chance
+
+    best = 0.0
+    for option in all_pot_options(table, next_targets, pockets, game, windows):
+        if option.window_half_width_deg is None or option.cue_to_ghost is None:
+            continue
+        chance = pot_chance(option.cut_angle_deg, option.cue_to_ghost, option.window_half_width_deg,
+                            aim_error_deg, camera_error_m, game.ball_diameter)
+        if _cue_ball_near_cushion(table.positions[game.cue_ball], game):
+            chance *= CUE_ON_CUSHION_FACTOR
+        best = max(best, chance)
+    return best
+
+
+CUE_ON_CUSHION_FACTOR = 0.85  # a cue ball frozen or close to a cushion is hard to hit cleanly
