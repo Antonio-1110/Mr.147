@@ -52,6 +52,12 @@ class BreakSettings:
     # "safe": best share of "cue ball stays up AND leaves a shot", dropped ball or not. For when
     # the robot keeps shooting after a dry break, so only a scratch really hurts.
     aim_for: str = "pot"
+    # A break only counts if it opens the pack: at most this many object balls may stay
+    # within `unmoved_m` of where they were racked. Without this the search picked a thin
+    # clip on the side of the 1 that pots a ball and keeps the cue ball safe but leaves
+    # half the rack untouched, so the run-out stalls on a buried ball a few shots later.
+    max_unmoved_balls: int = 1
+    unmoved_m: float = 0.03
 
 
 @dataclass(frozen=True)
@@ -113,6 +119,13 @@ class BreakPlanner:
         direction += math.degrees(math.atan2(offset * r, dist))
         return Shot(direction, speed, height=self.settings.height)
 
+    def _opens_pack(self, before: TableState, after: TableState) -> bool:
+        unmoved = sum(
+            1 for b, p in before.positions.items()
+            if b != "white" and b in after.positions and distance(p, after.positions[b]) < self.settings.unmoved_m
+        )
+        return unmoved <= self.settings.max_unmoved_balls
+
     def _safe(self, game, result) -> tuple[bool, bool]:
         """(cue ball stayed on the table, and there is then a pot)."""
         if "white" in result.potted_ball_ids:
@@ -138,6 +151,8 @@ class BreakPlanner:
             result = self.physics.simulate(table, played)
             game = _new_game(self.game)
             game.play(outcome_of(result))
+            if not self._opens_pack(table, result.final_table):
+                continue
             if self.settings.aim_for == "safe":
                 ok, shot_next = self._safe(game, result)
                 keeps += ok

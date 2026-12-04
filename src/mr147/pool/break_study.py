@@ -69,6 +69,7 @@ class Trial:
     # No scratch and a pot for the next shot, whether or not anything dropped. What matters
     # when the robot keeps shooting after a dry break (see robot.PoolRobot keep_going_after_break).
     safe_and_shot: bool = False
+    unmoved: int = 0  # object balls that stayed within 3 cm of their rack spot (pack not opened)
 
 
 def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float) -> Trial:
@@ -95,8 +96,12 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
             target = ball_id(min(game.on_table))
             if target in after.positions:
                 has_shot = pot_geometry.next_pot_ease(after, [target], physics.pockets, physics.table) > 0
+    after = result.final_table.positions
+    unmoved = sum(1 for b, p in rack.positions.items()
+                  if b != "white" and b in after and distance(p, after[b]) < 0.03)
+    has_shot = has_shot and unmoved <= 1
     return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and "9" in potted,
-                 result.final_table.positions.get("white"), has_shot)
+                 result.final_table.positions.get("white"), has_shot, unmoved)
 
 
 _physics = None
@@ -129,6 +134,7 @@ def summarise(cand: Candidate, trials: list[Trial]) -> dict:
         "pot_and_shot": sum(t.leaves_shot for t in trials) / n,
         "scratch": sum(t.scratch for t in trials) / n,
         "safe_and_shot": sum(t.safe_and_shot for t in trials) / n,
+        "pack_stays": sum(t.unmoved > 1 for t in trials) / n,
         "nine": sum(t.nine_on_break for t in trials) / n,
         "pockets": dict(pockets),
         "balls": dict(balls),
@@ -181,7 +187,7 @@ def main(argv=None):
     json.dump({"settings": vars(a), "seconds": time.time() - t0, "rows": rows}, open(a.out, "w"), indent=1)
     for r in rows[:15]:
         print(f"x={r['cue_x']:.2f} y={r['cue_y']:+.2f} aim={r['aim']:+.1f} v={r['speed']:.0f} h={r['height']:+.2f}  "
-              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  scratch {r['scratch']:.0%}  {r['pockets']}")
+              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  pack stays {r['pack_stays']:.0%}  scratch {r['scratch']:.0%}  {r['pockets']}")
     print(f"{len(rows)} candidates x {a.racks} racks in {time.time() - t0:.0f}s")
 
 
