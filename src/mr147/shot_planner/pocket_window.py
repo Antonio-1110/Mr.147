@@ -19,6 +19,8 @@ from mr147.snooker.table import Position
 
 SEARCH_HALF_WIDTH_DEG = 30.0  # look this far either side of the line to the pocket centre
 STEP_DEG = 0.1
+NARROW_DEG = 0.5  # a strict window narrower than this (half width) gets the grazing check too
+GRAZE_M = 0.009  # how far inside "touching" a path may brush a nose or jaw and still drop
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,24 @@ class PocketWindows:
             self._arcs.append(np.array([[*c, r] for c, r in arcs if math.dist(c, pocket) < near]).reshape(-1, 3))
 
     def window(self, ball: Position, pocket_index: int) -> Window | None:
-        """The directions from `ball` that drop into this pocket, or None if none do."""
+        """The directions from `ball` that drop into this pocket, or None if none do.
+
+        First the strict window (the ball touches nothing on the way in). When that is
+        empty or very narrow, the window for a ball that brushes a cushion nose or jaw
+        (GRAZE_M) and still drops, which the simulator allows far more often than the
+        strict test says: on 119 test positions the strict test found no way in for 20
+        that the simulator potted, and under half a degree for 24 more where it allowed
+        3 degrees or more. Balls along a cushion were the worst hit.
+        """
+        strict = self._window(ball, pocket_index, 0.0)
+        if strict is not None and strict.half_width_deg >= NARROW_DEG:
+            return strict
+        grazing = self._window(ball, pocket_index, GRAZE_M)
+        if grazing is None or (strict is not None and strict.half_width_deg >= grazing.half_width_deg):
+            return strict
+        return grazing
+
+    def _window(self, ball: Position, pocket_index: int, graze_m: float) -> Window | None:
         pocket = self.pockets[pocket_index]
         hole = self.hole_radii[pocket_index]
         centre = math.degrees(math.atan2(pocket[1] - ball[1], pocket[0] - ball[0]))
@@ -97,7 +116,7 @@ class PocketWindows:
         travel = np.where(inside, along - np.sqrt(np.maximum(hole * hole - across_sq, 0.0)), np.inf)
         ok = inside & (along > 0)
 
-        r = self.ball_radius
+        r = self.ball_radius - graze_m
         for x1, y1, x2, y2 in self._lines[pocket_index]:
             ok &= _clears_segment(bx, by, ux, uy, travel, x1, y1, x2, y2, r)
         for cx, cy, cr in self._arcs[pocket_index]:

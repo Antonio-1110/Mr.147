@@ -81,3 +81,23 @@ def test_next_pot_chance_prefers_the_easier_leave(pool_physics, windows):
     c_hard = geo.next_pot_chance(hard, ["2"], pockets, game, windows, 0.03, 0.0005)
     assert c_easy > c_hard
     assert geo.next_pot_chance(easy, None, pockets, game, windows, 0.03, 0.0005) == 1.0
+
+
+def test_ball_near_a_cushion_still_has_a_way_in():
+    """Near the rail, the strict "touch nothing" test said no way in; the simulator pots it."""
+    import math
+
+    from mr147.interfaces.cue_arm import Shot
+    from mr147.physics import PhysicsSimulator
+    from mr147.pool.table import POOL_TABLE
+    from mr147.shot_planner.pocket_window import PocketWindows
+    from mr147.table_memory.table_state import TableState
+
+    physics = PhysicsSimulator(POOL_TABLE)
+    ball = (-0.16, -0.59)
+    window = PocketWindows(physics).window(ball, 0)
+    assert window is not None
+    a = math.radians(window.direction_deg)
+    cue = (ball[0] - 0.3 * math.cos(a), ball[1] - 0.3 * math.sin(a))
+    result = physics.simulate(TableState({"5": ball, "white": cue}), Shot(window.direction_deg, 1.5))
+    assert "5" in result.potted_ball_ids
