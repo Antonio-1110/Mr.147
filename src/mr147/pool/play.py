@@ -76,6 +76,12 @@ def main(argv: list[str] | None = None) -> None:
                         help="send object balls through the middle of the pocket opening (default on)")
     parser.add_argument("--position-from-chance", action=argparse.BooleanOptionalAction, default=True,
                         help="judge position by the chance of potting the next ball (default on)")
+    parser.add_argument("--two-ahead-weight", type=float, default=None,
+                        help="0..1: how much the ball after next counts when judging where the cue ball stops "
+                             "(default 0.5; 0 = look one ball ahead only)")
+    parser.add_argument("--push-out-if-better-by", type=float, default=0.1,
+                        help="9-ball: right after the break, push out instead of a pot when the push out leaves a "
+                             "pot this much likelier (default 0.1; a negative number: only when there is no pot)")
     parser.add_argument("--keep-going-after-break", action="store_true",
                         help="carry on whatever the break does (nothing drops, or a scratch: cue ball behind "
                              "the head string), to measure the run-out on its own")
@@ -111,6 +117,8 @@ def main(argv: list[str] | None = None) -> None:
             settings.no_real_next_shot_factor = 0.3
         if args.position_weight is not None:
             settings.position_weight = args.position_weight
+        if args.two_ahead_weight is not None:
+            settings.two_ahead_weight = args.two_ahead_weight
         if not args.combinations:
             settings.combinations_to_try = 0
         settings.aim_through_mouth = args.aim_through_mouth
@@ -145,7 +153,8 @@ def main(argv: list[str] | None = None) -> None:
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
         break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
-                          line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break)
+                          line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
+                          push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))

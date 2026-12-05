@@ -64,6 +64,7 @@ class PoolRobot:
         better_views_before_giving_up: int = 3,
         line_up: bool = False,
         keep_going_after_break: bool = False,
+        push_out_if_better_by: float | None = 0.1,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -82,6 +83,10 @@ class PoolRobot:
         # ball goes in), the robot carries on from where the balls lie. After a scratch it puts
         # the cue ball behind the head string, like ball in hand in the kitchen.
         self.keep_going_after_break = keep_going_after_break
+        # Right after the break, push out instead of playing a pot when the push out leaves
+        # this much better odds of potting the ball on and then the ball after (the planner's
+        # quick two-ahead estimate, for both). None: only push out when there is no pot at all.
+        self.push_out_if_better_by = push_out_if_better_by
         self._hand_in_kitchen = False
         self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
         self.game = NineBallGame() if game == "nine" else EightBallGame()
@@ -154,8 +159,16 @@ class PoolRobot:
             self.hand.place_ball("white", spot)
         else:
             plan = self.planner.plan_for(table, goal)
-            if plan is None and getattr(self.game, "push_out_available", False):
-                return self._push_out(goal)
+            if getattr(self.game, "push_out_available", False):
+                if plan is None:
+                    return self._push_out(goal)
+                # A hard shot right after the break (a long bank, or a pot that leaves
+                # nothing): rolling the cue ball to an easy pot may be the better bet.
+                if self.push_out_if_better_by is not None:
+                    gain = self.planner.push_out_gain(table, goal)
+                    if gain is not None and gain > self.push_out_if_better_by:
+                        return self._push_out(goal, why=f"better than this {100 * plan.chance_of_potting:.0f}% "
+                                                        f"{plan.kind} by {100 * gain:.0f} points")
             if plan is None:
                 return "no pot from here"
             if self.line_up:
@@ -167,22 +180,23 @@ class PoolRobot:
         elif plan.kind in ("bank", "kick"):
             what = f"{plan.kind}: {what}"
         log.info(
-            "shot %d: %s into pocket %d  goes in %.0f%%  next ball there %.0f%%",
+            "shot %d: %s into pocket %d  goes in %.0f%%  next ball there %.0f%% (pot chance %.0f%%)%s",
             self.shots + 1, what, plan.pocket,
-            100 * plan.chance_of_potting, 100 * plan.chance_break_continues,
+            100 * plan.chance_of_potting, 100 * plan.chance_break_continues, 100 * plan.position_quality,
+            "" if plan.two_ahead is None else f"  two ahead {100 * plan.two_ahead:.0f}%",
         )
         self.cue_arm.play(plan.shot)
         return self._after_shot(
             first_ball_hit=number_of(plan.target), aimed_pocket=plan.pocket, is_break=False, meant_to_pot=plan.potted_ball
         )
 
-    def _push_out(self, goal) -> str | None:
-        """Right after the break, with nothing to pot: roll the cue ball to a spot that has a pot."""
+    def _push_out(self, goal, why: str = "no pot after the break") -> str | None:
+        """Right after the break, with nothing (easy) to pot: roll the cue ball to a spot that has a pot."""
         plan = self.planner.plan_push_out(self.memory.table, goal)
         if plan is None:
             return "no pot from here, and no push out that leaves one"
-        log.info("shot %d: push out (no pot after the break): roll the cue ball to (%.2f, %.2f)",
-                 self.shots + 1, *plan.cue_ball_stops_at)
+        log.info("shot %d: push out (%s): roll the cue ball to (%.2f, %.2f), leaving a %.0f%% pot",
+                 self.shots + 1, why, *plan.cue_ball_stops_at, 100 * plan.score)
         self.cue_arm.play(plan.shot)
         self.shots += 1
         check = self._look(first=False)

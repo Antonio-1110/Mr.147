@@ -72,9 +72,15 @@ def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
         # Any ball potted on a legal shot counts in 9-ball, so any ball is worth a combination.
         return [b for b in table.positions if b != "white" and b not in targets]
 
+    def next_goal(result: ShotResult, table_after: TableState) -> ShotGoal | None:
+        after = game_after(result, None)
+        if after.is_over or after.shooter != shooter:
+            return None
+        return _goal(after, combinations)
+
     return ShotGoal(
         targets, is_success, next_targets, balls_to_clear=balls_to_clear,
-        combination_onto=combination_onto if combinations else None,
+        combination_onto=combination_onto if combinations else None, next_goal=next_goal,
     )
 
 

@@ -31,9 +31,15 @@ ball in a good place for the next ball. Cheapest filters first:
                        ball to pot from where the cue ball stopped, and how open is
                        the table? A split changes the table differently every time,
                        so it is judged on these averages, never on one simulation.
-  5. Choose:           score = chance it goes in
+  5. Look two ahead:   for the best few, plan the next shot quickly from where the
+                       cue ball stops: can the next ball be potted (chance with
+                       today's arm error) AND leave the cue ball where the ball after
+                       that is easy too? A spot with an easy next ball but nowhere to
+                       go from it is a trap; this is how the robot sees it.
+  6. Choose:           score = chance it goes in
                                x chance there is a next ball afterwards (the safety net)
-                               x quality of the position (easy next ball, open table).
+                               x quality of the position (easy next ball, open table,
+                                 and an easy ball after that).
                        This is "how likely the break carries on, and how well".
 
 The robot then plays only this one shot, looks at the table again and plans the
@@ -112,6 +118,18 @@ class PlannerSettings:
     # there (pocket_window.pot_chance), not the rough ease score. Needs aim_through_mouth.
     position_from_chance: bool = True
 
+    # Look two balls ahead (needs a game whose ShotGoal has next_goal, and position_from_chance).
+    # The position part of the score becomes
+    #     (1 - two_ahead_weight) x chance of potting the next ball
+    #   + two_ahead_weight x best "chance of potting the next ball x chance of potting the one
+    #                            after" over the next shots we could play.
+    # 0 switches it off (one ball ahead, as before).
+    two_ahead_weight: float = 0.5
+    two_ahead_finalists: int = 6  # this many of the best stress-tested shots get the look ahead
+    two_ahead_pots: int = 3  # the next ball's easiest this-many (ball, pocket) pairs are tried
+    two_ahead_speeds: tuple[float, ...] = (1.0, 1.8, 2.8)
+    two_ahead_heights: tuple[float, ...] = (-0.5, 0.0, 0.5)
+
 
 @dataclass(frozen=True)
 class PlannedShot:
@@ -131,6 +149,9 @@ class PlannedShot:
     push_out: bool = False  # 9-ball push out: just roll the cue ball to a better spot
     kind: str = "pot"  # "pot", "combination", "bank" or "kick"
     cushion_point: Position | None = None  # bank/kick: where the ball should meet the cushion (mirror guess)
+    # Two balls ahead: from where the cue ball stops, the best next shot's
+    # (chance it goes in x chance of potting the ball after). None = not looked at.
+    two_ahead: float | None = None
 
     @property
     def potted_ball(self) -> str:
@@ -237,17 +258,87 @@ class ShotPlanner:
 
         tested = [(self._stress_test(table, c, goal, rng), c) for c in self._pick_finalists(candidates)]
         tested.sort(key=lambda pair: pair[0].score, reverse=True)
+        two_ahead: dict[int, float] = {}  # id(candidate) -> its look-two-ahead value
+        if self._looks_two_ahead(goal):
+            top = tested[: self.settings.two_ahead_finalists]
+            for _, c in top:
+                two_ahead[id(c)] = self._two_ahead(c, goal)
+            # Only shots with the look ahead compete from here on (the rest were scored
+            # on a different scale, and were the weaker shots anyway).
+            tested = [(self._rescore(p, two_ahead[id(c)]), c) for p, c in top]
+            tested.sort(key=lambda pair: pair[0].score, reverse=True)
         finalists = tuple(p for p, _ in tested)
         confirmed: tuple[PlannedShot, ...] = ()
         if self.settings.confirm_top and self.settings.confirm_replays and self.settings.stress_test_replays:
             top = tested[: self.settings.confirm_top]
             tested = [(self._stress_test(table, c, goal, rng, self.settings.confirm_replays), c) for _, c in top]
+            tested = [(self._rescore(p, two_ahead.get(id(c))), c) for p, c in tested]
             if self.settings.no_real_next_shot_factor < 1.0:
                 tested = [(self._check_next_shot(p, c, goal), c) for p, c in tested]
             tested.sort(key=lambda pair: pair[0].score, reverse=True)
             confirmed = tuple(p for p, _ in tested)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
         return tested[0][0] if tested else None
+
+    # ---- step 5: look two balls ahead ---------------------------------------------------
+
+    def _looks_two_ahead(self, goal: ShotGoal) -> bool:
+        s = self.settings
+        return (s.two_ahead_weight > 0 and s.two_ahead_finalists > 0 and goal.next_goal is not None
+                and self.windows is not None and s.position_from_chance)
+
+    def _two_ahead(self, c: "_Candidate", goal: ShotGoal) -> float:
+        """From where this shot leaves the cue ball: the best next shot's
+        (chance it goes in, with today's arm error) x (chance of potting the ball after it).
+
+        1.0 when this shot ends the game. The next shot is searched like a small version
+        of steps 1-3 (direct pots only, a few speeds and spins, one perfect simulation each).
+        """
+        next_goal = goal.next_goal(c.result, c.table_after)
+        if next_goal is None:
+            return 1.0
+        return self.best_next_shot(c.table_after, next_goal)
+
+    def best_next_shot(self, table: TableState, goal: ShotGoal) -> float:
+        """Quick search for the shot `goal` asks for, from this table: the best
+        (chance it goes in, with today's arm error) x (chance of potting the ball after).
+
+        Direct pots only (banks and combinations count as 0 here), one perfect simulation each.
+        """
+        s, game, u = self.settings, self.physics.table, self.settings.uncertainty
+        pots = pot_geometry.all_pot_options(table, goal.targets, self.physics.pockets, game, self.windows)
+        best = 0.0
+        for pot in pots[: s.two_ahead_pots]:
+            chance = pot_geometry.pot_option_chance(pot, table, game, u.cue_arm.direction_deg, u.camera_error_m)
+            if chance <= best:  # can't beat what we have, whatever position it leaves
+                continue
+            for speed in s.two_ahead_speeds:
+                direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
+                if direction is None:
+                    continue
+                for height in s.two_ahead_heights:
+                    try:
+                        result = self.physics.simulate(table, Shot(direction, speed, height=height))
+                    except ValueError:  # a rare numerical failure inside pooltool
+                        continue
+                    if not goal.is_success(result, pot.pocket) or pot.potted_ball not in result.potted_ball_ids:
+                        continue
+                    after = goal.respot(result.final_table, result)
+                    then = self._next_position(after, goal.next_targets(result, after))
+                    best = max(best, chance * then)
+        return best
+
+    def _rescore(self, plan: "PlannedShot", two_ahead: float | None) -> "PlannedShot":
+        """The score again, with the look-two-ahead value mixed into the position part."""
+        if two_ahead is None:
+            return plan
+        s = self.settings
+        position = (1 - s.two_ahead_weight) * plan.position_quality + s.two_ahead_weight * two_ahead
+        w = self._openness_weight
+        position_value = (1 - w) * position + w * plan.table_openness
+        score = plan.chance_of_potting * plan.chance_break_continues * (
+            (1 - s.position_weight) + s.position_weight * position_value)
+        return replace(plan, score=score, two_ahead=two_ahead)
 
     def _cushion_shots(self, table: TableState, goal: ShotGoal, have_direct_pot: bool) -> list[PotOption]:
         s, pockets, game = self.settings, self.physics.pockets, self.physics.table
@@ -262,10 +353,13 @@ class ShotPlanner:
         """9-ball push out: roll the cue ball, touching nothing, to where the ball on is easiest.
 
         Tries directions all round and a few soft speeds; keeps the spot with the
-        easiest pot of a target ball, if there is one.
+        easiest pot of a target ball, if there is one. The plan's position_quality
+        (and score) is how easy that pot is: its chance with today's arm error when
+        position_from_chance is on, times the chance of potting the ball after it when
+        looking two ahead.
         """
-        cue = self.physics.table.cue_ball
-        best, best_ease = None, 0.0
+        s, cue = self.settings, self.physics.table.cue_ball
+        spots: list[tuple[float, Shot, ShotResult]] = []
         for k in range(24):
             for speed in (0.5, 0.8, 1.2, 1.7):
                 shot = Shot(15.0 * k + 0.37, speed)  # off the exact axes: pooltool's solver can fail there
@@ -275,17 +369,38 @@ class ShotPlanner:
                     continue
                 if result.potted_ball_ids or result.cue_ball_hits or cue not in result.final_table.positions:
                     continue
-                ease = pot_geometry.next_pot_ease(result.final_table, goal.targets, self.physics.pockets,
-                                                  self.physics.table, self.windows)
-                if ease > best_ease:
-                    best, best_ease = (shot, result), ease
-        if best is None:
+                ease = self._next_position(result.final_table, goal.targets)
+                if ease > 0:
+                    spots.append((ease, shot, result))
+        if not spots:
             return None
-        shot, result = best
+        spots.sort(key=lambda spot: spot[0], reverse=True)
+        best_ease, shot, result = spots[0]
+        if self._looks_two_ahead(goal):
+            # The easiest pot is no use if it leaves nothing on the ball after: look two
+            # ahead from the best few spots, as for a pot.
+            looked = [(self.best_next_shot(r.final_table, goal), sh, r) for _, sh, r in spots[: s.two_ahead_finalists]]
+            best_ease, shot, result = max(looked, key=lambda spot: spot[0])
+            if best_ease <= 0:
+                return None
         stop = result.final_table.positions[cue]
         return PlannedShot(shot=shot, target=cue, pocket=0, chance_of_potting=1.0, position_quality=best_ease,
                            score=best_ease, cue_ball_stops_at=stop, cue_ball_path=result.cue_ball_path,
                            predicted_table=result.final_table, push_out=True)
+
+    def push_out_gain(self, table: TableState, goal: ShotGoal) -> float | None:
+        """How much better a push out leaves things than playing from here: the quick
+        two-ahead estimate (best_next_shot) after the push out minus from here.
+
+        None when there is no push out, or the planner doesn't look two ahead (then the
+        two numbers aren't comparable).
+        """
+        if not self._looks_two_ahead(goal):
+            return None
+        push = self.plan_push_out(table, goal)
+        if push is None:
+            return None
+        return push.score - self.best_next_shot(table, goal)
 
     def _check_next_shot(self, plan: "PlannedShot", c: "_Candidate", goal: ShotGoal) -> "PlannedShot":
         next_targets = goal.next_targets(c.result, c.table_after)
