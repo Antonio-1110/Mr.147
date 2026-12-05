@@ -494,18 +494,27 @@ def next_pot_chance(
     """
     if next_targets is None:
         return 1.0
-    from mr147.shot_planner.pocket_window import pot_chance
-
     best = 0.0
     for option in all_pot_options(table, next_targets, pockets, game, windows):
-        if option.window_half_width_deg is None or option.cue_to_ghost is None:
-            continue
-        chance = pot_chance(option.cut_angle_deg, option.cue_to_ghost, option.window_half_width_deg,
-                            aim_error_deg, camera_error_m, game.ball_diameter)
-        if _cue_ball_near_cushion(table.positions[game.cue_ball], game):
-            chance *= CUE_ON_CUSHION_FACTOR
-        best = max(best, chance)
+        best = max(best, pot_option_chance(option, table, game, aim_error_deg, camera_error_m))
     return best
+
+
+def pot_option_chance(option: PotOption, table: TableState, game: GameTable,
+                      aim_error_deg: float, camera_error_m: float) -> float:
+    """The chance that this direct pot goes in with this much arm and camera error (0..1).
+
+    0 for a pot planned without pocket windows (no way to tell).
+    """
+    if option.window_half_width_deg is None or option.cue_to_ghost is None:
+        return 0.0
+    from mr147.shot_planner.pocket_window import pot_chance
+
+    chance = pot_chance(option.cut_angle_deg, option.cue_to_ghost, option.window_half_width_deg,
+                        aim_error_deg, camera_error_m, game.ball_diameter)
+    if _cue_ball_near_cushion(table.positions[game.cue_ball], game):
+        chance *= CUE_ON_CUSHION_FACTOR
+    return chance
 
 
 CUE_ON_CUSHION_FACTOR = 0.85  # a cue ball frozen or close to a cushion is hard to hit cleanly

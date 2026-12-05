@@ -31,6 +31,10 @@ class ShotGoal:
                   score how open the table is (see table_openness.py). None = don't care.
     combination_onto: (table) -> balls worth potting off a target (a combination shot).
                   None = the game doesn't want combinations planned.
+    next_goal:    (result, table after) -> the goal of the shot after this one, so the
+                  planner can look two balls ahead (where must the cue ball stop on the
+                  next shot?). None from the call = no next shot (the game is won).
+                  None as the field = the game can't say; the planner looks one ball ahead.
     """
 
     targets: frozenset[str]
@@ -39,3 +43,4 @@ class ShotGoal:
     respot: Callable[[TableState, ShotResult], TableState] = _no_respots
     balls_to_clear: Callable[[TableState], Iterable[str]] | None = None
     combination_onto: Callable[[TableState], Iterable[str]] | None = None
+    next_goal: "Callable[[ShotResult, TableState], ShotGoal | None] | None" = None
