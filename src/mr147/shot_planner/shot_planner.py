@@ -125,10 +125,16 @@ class PlannerSettings:
     #                            after" over the next shots we could play.
     # 0 switches it off (one ball ahead, as before).
     two_ahead_weight: float = 0.5
+    # Looking two ahead may only pick a shot whose chance of going in is at most this much
+    # below the shot it would have picked looking one ahead (today's arm misses; position
+    # never buys a harder pot).
+    two_ahead_max_chance_drop: float = 0.05
     two_ahead_finalists: int = 6  # this many of the best stress-tested shots get the look ahead
     two_ahead_pots: int = 3  # the next ball's easiest this-many (ball, pocket) pairs are tried
-    two_ahead_speeds: tuple[float, ...] = (1.0, 1.8, 2.8)
-    two_ahead_heights: tuple[float, ...] = (-0.5, 0.0, 0.5)
+    # The next shot's search. None = the same speeds and spins as a real plan: a smaller
+    # search misses the shots that get position and makes good spots look like traps.
+    two_ahead_speeds: tuple[float, ...] | None = None
+    two_ahead_heights: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -258,27 +264,44 @@ class ShotPlanner:
 
         tested = [(self._stress_test(table, c, goal, rng), c) for c in self._pick_finalists(candidates)]
         tested.sort(key=lambda pair: pair[0].score, reverse=True)
+        s = self.settings
         two_ahead: dict[int, float] = {}  # id(candidate) -> its look-two-ahead value
+        to_confirm = tested[: s.confirm_top]
         if self._looks_two_ahead(goal):
-            top = tested[: self.settings.two_ahead_finalists]
+            top = tested[: max(s.two_ahead_finalists, s.confirm_top)]
             for _, c in top:
                 two_ahead[id(c)] = self._two_ahead(c, goal)
-            # Only shots with the look ahead compete from here on (the rest were scored
-            # on a different scale, and were the weaker shots anyway).
-            tested = [(self._rescore(p, two_ahead[id(c)]), c) for p, c in top]
-            tested.sort(key=lambda pair: pair[0].score, reverse=True)
-        finalists = tuple(p for p, _ in tested)
+            by_two = sorted(top, key=lambda pair: self._rescore(pair[0], two_ahead[id(pair[1])]).score, reverse=True)
+            # Confirm the best few either way (by one ball ahead, and by two).
+            to_confirm += [pair for pair in by_two[: s.confirm_top] if all(pair[1] is not c for _, c in to_confirm)]
+        finalists = tuple(self._rescore(p, two_ahead.get(id(c))) for p, c in tested)
         confirmed: tuple[PlannedShot, ...] = ()
-        if self.settings.confirm_top and self.settings.confirm_replays and self.settings.stress_test_replays:
-            top = tested[: self.settings.confirm_top]
-            tested = [(self._stress_test(table, c, goal, rng, self.settings.confirm_replays), c) for _, c in top]
-            tested = [(self._rescore(p, two_ahead.get(id(c))), c) for p, c in tested]
-            if self.settings.no_real_next_shot_factor < 1.0:
+        if s.confirm_top and s.confirm_replays and s.stress_test_replays:
+            tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays), c) for _, c in to_confirm]
+            if s.no_real_next_shot_factor < 1.0:
                 tested = [(self._check_next_shot(p, c, goal), c) for p, c in tested]
             tested.sort(key=lambda pair: pair[0].score, reverse=True)
-            confirmed = tuple(p for p, _ in tested)
+            confirmed = tuple(self._rescore(p, two_ahead.get(id(c))) for p, c in tested)
+        else:
+            confirmed = finalists[:1]
+        choice = self._choose(confirmed)
+        if choice is not None and confirmed:
+            confirmed = (choice,) + tuple(p for p in confirmed if p is not choice)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
-        return tested[0][0] if tested else None
+        return choice
+
+    def _choose(self, shots: tuple[PlannedShot, ...]) -> PlannedShot | None:
+        """The best by the one-ball-ahead score, unless looking two ahead prefers another
+        shot that is (almost) as likely to go in: position never buys a harder pot."""
+        if not shots:
+            return None
+        s = self.settings
+        one_ahead = shots[0]  # sorted by the one-ball-ahead score
+        if one_ahead.two_ahead is None:
+            return one_ahead
+        allowed = [p for p in shots if p.two_ahead is not None
+                   and p.chance_of_potting >= one_ahead.chance_of_potting - s.two_ahead_max_chance_drop]
+        return max(allowed, key=lambda p: self._rescore(p, p.two_ahead).score)
 
     # ---- step 5: look two balls ahead ---------------------------------------------------
 
@@ -312,11 +335,11 @@ class ShotPlanner:
             chance = pot_geometry.pot_option_chance(pot, table, game, u.cue_arm.direction_deg, u.camera_error_m)
             if chance <= best:  # can't beat what we have, whatever position it leaves
                 continue
-            for speed in s.two_ahead_speeds:
+            for speed in s.two_ahead_speeds or s.speeds:
                 direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
                 if direction is None:
                     continue
-                for height in s.two_ahead_heights:
+                for height in s.two_ahead_heights or s.heights:
                     try:
                         result = self.physics.simulate(table, Shot(direction, speed, height=height))
                     except ValueError:  # a rare numerical failure inside pooltool
