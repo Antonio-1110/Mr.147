@@ -136,6 +136,20 @@ class PlannerSettings:
     two_ahead_speeds: tuple[float, ...] | None = None
     two_ahead_heights: tuple[float, ...] | None = None
 
+    # Perfect arm: the simulation comes true exactly, so there is nothing to stress test
+    # (every replay would be the same). The arm and camera error in `uncertainty` are then
+    # only used to grade positions (a 95% next pot beats a thin 60% one, which a perfect arm
+    # would also make but which leaves less room for the planner's own small mistakes).
+    # The time saved goes into looking two ahead from many more shots.
+    trust_simulation: bool = False
+    trust_two_ahead_finalists: int = 24
+    # Perfect arm, when no shot leaves a direct pot of the next ball: this many of the best
+    # shots (and push-out spots) get the next shot planned for real, banks and kicks included.
+    trust_rescue_finalists: int = 10
+    # When nothing pots at all: search again, wider (more pots, banks, kicks, combinations,
+    # speeds and side spin) before giving up.
+    wide_search_when_stuck: bool = True
+
 
 @dataclass(frozen=True)
 class PlannedShot:
@@ -239,6 +253,30 @@ class ShotPlanner:
 
     def plan_for(self, table: TableState, goal: ShotGoal) -> PlannedShot | None:
         """Any game: the best shot that does what `goal` asks. None if no pot could be found."""
+        plan = self._plan_for(table, goal)
+        if plan is None and self.settings.wide_search_when_stuck:
+            normal = self.settings
+            self.settings = self.wide_settings()
+            try:
+                plan = self._plan_for(table, goal, wide=True)
+            finally:
+                self.settings = normal
+        return plan
+
+    def wide_settings(self) -> PlannerSettings:
+        """The settings for a last, wider search when the normal one finds nothing that pots."""
+        s = self.settings
+        return replace(
+            s, pot_options_to_try=max(s.pot_options_to_try, 16), combinations_to_try=max(s.combinations_to_try, 8),
+            banks_to_try=max(s.banks_to_try, 12) if s.banks_to_try else 0,
+            kicks_to_try=max(s.kicks_to_try, 12) if s.kicks_to_try else 0,
+            speeds=tuple(sorted(set(s.speeds) | {0.5, 4.0, 5.5})),
+            heights=tuple(sorted(set(s.heights) | {-0.7, 0.7})),
+            sides=tuple(sorted(set(s.sides) | {-0.35, 0.35})),
+            aim_tuning_attempts=s.aim_tuning_attempts + 3,
+        )
+
+    def _plan_for(self, table: TableState, goal: ShotGoal, wide: bool = False) -> PlannedShot | None:
         rng = random.Random(self.settings.random_seed)
         openness_now = self._openness(table, goal)
         self._openness_weight = self.settings.openness_weight * (1.0 - openness_now)
@@ -252,7 +290,7 @@ class ShotPlanner:
                 table, goal.targets, goal.combination_onto(table), self.physics.pockets, self.physics.table
             )
             pots += combos[: self.settings.combinations_to_try]
-        pots += self._cushion_shots(table, goal, have_direct_pot=bool(pots))
+        pots += self._cushion_shots(table, goal, have_direct_pot=bool(pots) and not wide)
 
         candidates = self._shots_that_pot(table, pots, goal)
         if openness_now < self.settings.tied_up_below and self._tied_up:
@@ -262,22 +300,35 @@ class ShotPlanner:
         if not candidates:
             return None
 
-        tested = [(self._stress_test(table, c, goal, rng), c) for c in self._pick_finalists(candidates)]
-        tested.sort(key=lambda pair: pair[0].score, reverse=True)
         s = self.settings
+        replays = 0 if s.trust_simulation else None
+        # Re-tune each finalist's aim first, and judge (two ahead too) the re-tuned shot: that is
+        # the shot played, and a slightly different direction can leave the cue ball elsewhere.
+        finalists_c = [self._retune(table, c, goal) for c in self._pick_finalists(candidates)]
+        tested = [(self._stress_test(table, c, goal, rng, replays, retune=False), c) for c in finalists_c]
+        tested.sort(key=lambda pair: pair[0].score, reverse=True)
         two_ahead: dict[int, float] = {}  # id(candidate) -> its look-two-ahead value
         to_confirm = tested[: s.confirm_top]
         if self._looks_two_ahead(goal):
-            top = tested[: max(s.two_ahead_finalists, s.confirm_top)]
+            look_at = s.trust_two_ahead_finalists if s.trust_simulation else s.two_ahead_finalists
+            top = tested[: max(look_at, s.confirm_top)]
             for _, c in top:
                 two_ahead[id(c)] = self._two_ahead(c, goal)
+            if s.trust_simulation and all(two_ahead[id(c)] <= 0 for _, c in top):
+                # No shot leaves a direct pot of the next ball: plan the next shot for real
+                # (banks, kicks, combinations too) and keep the shots that leave one at all.
+                for _, c in top[: s.trust_rescue_finalists]:
+                    two_ahead[id(c)] = self._real_next_value(c.table_after, goal.next_goal(c.result, c.table_after))
             by_two = sorted(top, key=lambda pair: self._rescore(pair[0], two_ahead[id(pair[1])]).score, reverse=True)
             # Confirm the best few either way (by one ball ahead, and by two).
             to_confirm += [pair for pair in by_two[: s.confirm_top] if all(pair[1] is not c for _, c in to_confirm)]
         finalists = tuple(self._rescore(p, two_ahead.get(id(c))) for p, c in tested)
         confirmed: tuple[PlannedShot, ...] = ()
-        if s.confirm_top and s.confirm_replays and s.stress_test_replays:
-            tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays), c) for _, c in to_confirm]
+        if s.trust_simulation:  # nothing to confirm: every shot looked at is a candidate
+            confirmed = tuple(sorted(finalists, key=lambda p: p.score, reverse=True))
+        elif s.confirm_top and s.confirm_replays and s.stress_test_replays:
+            tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays, retune=False), c)
+                      for _, c in to_confirm]
             if s.no_real_next_shot_factor < 1.0:
                 tested = [(self._check_next_shot(p, c, goal), c) for p, c in tested]
             tested.sort(key=lambda pair: pair[0].score, reverse=True)
@@ -296,6 +347,8 @@ class ShotPlanner:
         if not shots:
             return None
         s = self.settings
+        if s.trust_simulation:  # every shot goes in: pick on position, looked two ahead where we could
+            return max(shots, key=lambda p: (p.two_ahead is not None, p.score))
         one_ahead = shots[0]  # sorted by the one-ball-ahead score
         if one_ahead.two_ahead is None:
             return one_ahead
@@ -321,6 +374,17 @@ class ShotPlanner:
         if next_goal is None:
             return 1.0
         return self.best_next_shot(c.table_after, next_goal)
+
+    def _real_next_value(self, table: TableState, goal: ShotGoal | None) -> float:
+        """Plan the next shot for real (any kind) from this table: 0 if nothing pots,
+        else 0.2 + 0.8 x that plan's score (a real bank beats no shot at all)."""
+        if goal is None:
+            return 1.0
+        s = self.settings
+        nested = ShotPlanner(self.physics, replace(
+            s, two_ahead_weight=0.0, wide_search_when_stuck=False, trust_simulation=True))
+        plan = nested.plan_for(table, goal)
+        return 0.0 if plan is None else 0.2 + 0.8 * plan.score
 
     def best_next_shot(self, table: TableState, goal: ShotGoal) -> float:
         """Quick search for the shot `goal` asks for, from this table: the best
@@ -382,19 +446,41 @@ class ShotPlanner:
         looking two ahead.
         """
         s, cue = self.settings, self.physics.table.cue_ball
+        # With a perfect arm the push out may also roll into balls (legal in a push out) and
+        # is tried in more directions and speeds: the simulation says exactly where all stop.
+        directions = 48 if s.trust_simulation else 24
+        speeds = (0.5, 0.8, 1.2, 1.7, 2.4, 3.2) if s.trust_simulation else (0.5, 0.8, 1.2, 1.7)
         spots: list[tuple[float, Shot, ShotResult]] = []
-        for k in range(24):
-            for speed in (0.5, 0.8, 1.2, 1.7):
-                shot = Shot(15.0 * k + 0.37, speed)  # off the exact axes: pooltool's solver can fail there
+        no_pot_spots: list[tuple[float, Shot, ShotResult]] = []
+        for k in range(directions):
+            for speed in speeds:
+                shot = Shot(360.0 / directions * k + 0.37, speed)  # off the exact axes: pooltool's solver can fail there
                 try:
                     result = self.physics.simulate(table, shot)
                 except ValueError:  # a rare numerical failure inside pooltool: skip this one
                     continue
-                if result.potted_ball_ids or result.cue_ball_hits or cue not in result.final_table.positions:
+                if result.potted_ball_ids or cue not in result.final_table.positions:
+                    continue
+                if result.cue_ball_hits and not s.trust_simulation:
                     continue
                 ease = self._next_position(result.final_table, goal.targets)
                 if ease > 0:
                     spots.append((ease, shot, result))
+                else:
+                    no_pot_spots.append((self._openness(result.final_table, goal), shot, result))
+        if not spots and s.trust_simulation and no_pot_spots:
+            # No spot leaves a direct pot: plan the shot for real (banks, kicks, combinations)
+            # from the spots that leave the table most open.
+            no_pot_spots.sort(key=lambda spot: spot[0], reverse=True)
+            looked = [(self._real_next_value(r.final_table, goal), sh, r)
+                      for _, sh, r in no_pot_spots[: s.trust_rescue_finalists]]
+            best_ease, shot, result = max(looked, key=lambda spot: spot[0])
+            if best_ease <= 0:
+                return None
+            stop = result.final_table.positions[cue]
+            return PlannedShot(shot=shot, target=cue, pocket=0, chance_of_potting=1.0, position_quality=best_ease,
+                               score=best_ease, cue_ball_stops_at=stop, cue_ball_path=result.cue_ball_path,
+                               predicted_table=result.final_table, push_out=True)
         if not spots:
             return None
         spots.sort(key=lambda spot: spot[0], reverse=True)
@@ -423,7 +509,10 @@ class ShotPlanner:
         push = self.plan_push_out(table, goal)
         if push is None:
             return None
-        return push.score - self.best_next_shot(table, goal)
+        here = self.best_next_shot(table, goal)
+        if here <= 0 and self.settings.trust_simulation:  # judged on the same scale as a rescue push out
+            here = self._real_next_value(table, goal)
+        return push.score - here
 
     def _check_next_shot(self, plan: "PlannedShot", c: "_Candidate", goal: ShotGoal) -> "PlannedShot":
         next_targets = goal.next_targets(c.result, c.table_after)
@@ -604,17 +693,22 @@ class ShotPlanner:
                 finalists.append(candidate)
         return finalists
 
-    def _stress_test(
-        self, table: TableState, candidate: _Candidate, goal: ShotGoal, rng: random.Random, replays: int | None = None
-    ) -> PlannedShot:
-        s = self.settings
-        replays = s.stress_test_replays if replays is None else replays
-
-        # Re-tune the aim for this exact speed and spin (spin changes the throw a little).
+    def _retune(self, table: TableState, candidate: _Candidate, goal: ShotGoal) -> _Candidate:
+        """Re-tune the aim for this exact speed and spin (spin changes the throw a little)."""
         direction = self._tune_aim(table, candidate.pot, candidate.shot)
         if direction is not None:
             retuned = self._try_shot(table, candidate.pot, replace(candidate.shot, direction_deg=direction), goal)
             candidate = retuned or candidate
+        return candidate
+
+    def _stress_test(
+        self, table: TableState, candidate: _Candidate, goal: ShotGoal, rng: random.Random, replays: int | None = None,
+        retune: bool = True,
+    ) -> PlannedShot:
+        s = self.settings
+        replays = s.stress_test_replays if replays is None else replays
+        if retune:
+            candidate = self._retune(table, candidate, goal)
 
         # Replay with errors, and for every replay that goes in, look one shot ahead:
         # is there a next ball, how easy is it, how open is the table? Averaging over

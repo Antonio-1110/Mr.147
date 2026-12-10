@@ -59,6 +59,10 @@ def main(argv: list[str] | None = None) -> None:
                         help="ball position error (1 sd); default 0.5 for the simple camera, 2.5 for the head camera "
                              "(what the head camera really gets in simulation), so the planner allows for it")
     parser.add_argument("--perfect-hardware", action="store_true", help="no arm or camera error at all")
+    parser.add_argument("--trust-simulation", action=argparse.BooleanOptionalAction, default=True,
+                        help="with --perfect-hardware: the planner knows its shots come true exactly, so it skips the "
+                             "stress test and looks two ahead from many more shots; positions are still graded with "
+                             "today's arm error (default on; --no-trust-simulation: plan as if error were zero)")
     parser.add_argument("--check-next-shot", action=argparse.BooleanOptionalAction, default=False,
                         help="check in the simulator that the next ball can really be potted (off: no gain seen in 24 racks)")
     parser.add_argument("--position-weight", type=float, default=None,
@@ -92,12 +96,16 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.racks == 1 else logging.WARNING, format="%(message)s")
 
+    todays_arm = CueArmError(direction_deg=args.aim_error_deg, speed_fraction=args.speed_error_pct / 100, tip_offset=0.01)
+    camera_mm = args.camera_error_mm if args.camera_error_mm is not None else (0.5 if args.camera == "simple" else 2.5)
+    trust = args.perfect_hardware and args.trust_simulation
     if args.perfect_hardware:
         arm, camera_m = None, 0.0
     else:
-        arm = CueArmError(direction_deg=args.aim_error_deg, speed_fraction=args.speed_error_pct / 100, tip_offset=0.01)
-        camera_mm = args.camera_error_mm if args.camera_error_mm is not None else (0.5 if args.camera == "simple" else 2.5)
-        camera_m = camera_mm / 1000
+        arm, camera_m = todays_arm, camera_mm / 1000
+    # What the planner allows for: the real error, or with a perfect arm that it trusts,
+    # today's error only to grade positions (it skips the stress test).
+    plan_arm, plan_camera_m = (todays_arm, camera_mm / 1000) if trust else (arm or CueArmError(0, 0, 0), camera_m)
 
     name, rules, own_table = GAMES[args.game]
     physics = PhysicsSimulator(TABLES[args.table or own_table])
@@ -108,7 +116,8 @@ def main(argv: list[str] | None = None) -> None:
     renderer = None
     for seed in range(args.seed, args.seed + args.racks):
         settings = PlannerSettings(
-            uncertainty=Uncertainty(cue_arm=arm or CueArmError(0, 0, 0), camera_error_m=camera_m), random_seed=seed
+            uncertainty=Uncertainty(cue_arm=plan_arm, camera_error_m=plan_camera_m), random_seed=seed,
+            trust_simulation=trust,
         )
         if args.quick:
             settings.pot_options_to_try, settings.speeds, settings.heights = 3, (1.0, 2.0), (-0.4, 0.0, 0.4)
