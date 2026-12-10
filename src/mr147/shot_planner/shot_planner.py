@@ -468,30 +468,27 @@ class ShotPlanner:
                     spots.append((ease, shot, result))
                 else:
                     no_pot_spots.append((self._openness(result.final_table, goal), shot, result))
-        if not spots and s.trust_simulation and no_pot_spots:
-            # No spot leaves a direct pot: plan the shot for real (banks, kicks, combinations)
-            # from the spots that leave the table most open.
+        spots.sort(key=lambda spot: spot[0], reverse=True)
+        best_ease = 0.0
+        if spots:
+            best_ease, shot, result = spots[0]
+            if self._looks_two_ahead(goal):
+                # The easiest pot is no use if it leaves nothing on the ball after: look two
+                # ahead from the best few spots, as for a pot.
+                look_at = s.trust_two_ahead_finalists if s.trust_simulation else s.two_ahead_finalists
+                looked = [(self.best_next_shot(r.final_table, goal), sh, r) for _, sh, r in spots[:look_at]]
+                best_ease, shot, result = max(looked, key=lambda spot: spot[0])
+        if best_ease <= 0 and s.trust_simulation:
+            # No spot leaves a direct pot with a ball after it: plan the shot for real (any
+            # kind: pots, banks, kicks, combinations) from the best few spots, those with a
+            # direct pot first, then those that leave the table most open.
             no_pot_spots.sort(key=lambda spot: spot[0], reverse=True)
             looked = [(self._real_next_value(r.final_table, goal), sh, r)
-                      for _, sh, r in no_pot_spots[: s.trust_rescue_finalists]]
-            best_ease, shot, result = max(looked, key=lambda spot: spot[0])
-            if best_ease <= 0:
-                return None
-            stop = result.final_table.positions[cue]
-            return PlannedShot(shot=shot, target=cue, pocket=0, chance_of_potting=1.0, position_quality=best_ease,
-                               score=best_ease, cue_ball_stops_at=stop, cue_ball_path=result.cue_ball_path,
-                               predicted_table=result.final_table, push_out=True)
-        if not spots:
+                      for _, sh, r in (spots + no_pot_spots)[: s.trust_rescue_finalists]]
+            if looked:
+                best_ease, shot, result = max(looked, key=lambda spot: spot[0])
+        if best_ease <= 0:
             return None
-        spots.sort(key=lambda spot: spot[0], reverse=True)
-        best_ease, shot, result = spots[0]
-        if self._looks_two_ahead(goal):
-            # The easiest pot is no use if it leaves nothing on the ball after: look two
-            # ahead from the best few spots, as for a pot.
-            looked = [(self.best_next_shot(r.final_table, goal), sh, r) for _, sh, r in spots[: s.two_ahead_finalists]]
-            best_ease, shot, result = max(looked, key=lambda spot: spot[0])
-            if best_ease <= 0:
-                return None
         stop = result.final_table.positions[cue]
         return PlannedShot(shot=shot, target=cue, pocket=0, chance_of_potting=1.0, position_quality=best_ease,
                            score=best_ease, cue_ball_stops_at=stop, cue_ball_path=result.cue_ball_path,
