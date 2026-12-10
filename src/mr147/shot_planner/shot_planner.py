@@ -146,6 +146,10 @@ class PlannerSettings:
     # Perfect arm, when no shot leaves a direct pot of the next ball: this many of the best
     # shots (and push-out spots) get the next shot planned for real, banks and kicks included.
     trust_rescue_finalists: int = 10
+    # Perfect arm: when the chosen shot's two-ahead value is below this (a shaky position),
+    # the next two shots are planned in full after the best few shots, and the shot that
+    # really leads on is played.
+    trust_verify_below: float = 0.5
     # When nothing pots at all: search again, wider (more pots, banks, kicks, combinations,
     # speeds and side spin) before giving up.
     wide_search_when_stuck: bool = True
@@ -326,6 +330,7 @@ class ShotPlanner:
         confirmed: tuple[PlannedShot, ...] = ()
         if s.trust_simulation:  # nothing to confirm: every shot looked at is a candidate
             confirmed = tuple(sorted(finalists, key=lambda p: p.score, reverse=True))
+            candidate_of = {id(p): c for p, (_, c) in zip(finalists, tested)}
         elif s.confirm_top and s.confirm_replays and s.stress_test_replays:
             tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays, retune=False), c)
                       for _, c in to_confirm]
@@ -336,6 +341,9 @@ class ShotPlanner:
         else:
             confirmed = finalists[:1]
         choice = self._choose(confirmed)
+        if (s.trust_simulation and choice is not None and choice.two_ahead is not None
+                and choice.two_ahead < s.trust_verify_below):
+            choice = self._verify(confirmed, choice, candidate_of, goal)
         if choice is not None and confirmed:
             confirmed = (choice,) + tuple(p for p in confirmed if p is not choice)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
@@ -374,6 +382,43 @@ class ShotPlanner:
         if next_goal is None:
             return 1.0
         return self.best_next_shot(c.table_after, next_goal)
+
+    def _verify(self, shots: tuple[PlannedShot, ...], choice: PlannedShot, candidate_of: dict,
+                goal: ShotGoal) -> PlannedShot:
+        """Perfect arm, shaky position: play the next two shots for real (each planned in full,
+        banks and kicks too) after the best few shots, and keep the one that gets furthest."""
+        s = self.settings
+        ranked = sorted((p for p in shots if p.two_ahead is not None), key=lambda p: p.score, reverse=True)
+        ranked = [choice] + [p for p in ranked if p is not choice][: s.trust_rescue_finalists - 1]
+        best, best_value = choice, -1.0
+        for p in ranked:
+            c = candidate_of.get(id(p))
+            if c is None:
+                continue
+            value = self._shots_that_follow(c.table_after, goal.next_goal(c.result, c.table_after))
+            if value > best_value + 1e-9:
+                best, best_value = p, value
+            if value >= 2.0:  # two real shots follow (or the game is won): good enough
+                break
+        return best
+
+    def _shots_that_follow(self, table: TableState, goal: ShotGoal | None) -> float:
+        """How many of the next two shots can really be played from here (2 if the game ends
+        first), plus a little for how good the first of them is."""
+        if goal is None:
+            return 2.0
+        nested = ShotPlanner(self.physics, replace(
+            self.settings, wide_search_when_stuck=False, trust_verify_below=0.0, trust_rescue_finalists=0))
+        first = nested.plan_for(table, goal)
+        if first is None:
+            return 0.0
+        result = self.physics.simulate(table, first.shot)
+        after = goal.respot(result.final_table, result)
+        then = goal.next_goal(result, after) if goal.next_goal is not None else None
+        if then is None:
+            return 2.0
+        second = nested.plan_for(after, then)
+        return (1.0 if second is None else 2.0) + 0.5 * first.score
 
     def _real_next_value(self, table: TableState, goal: ShotGoal | None) -> float:
         """Plan the next shot for real (any kind) from this table: 0 if nothing pots,
