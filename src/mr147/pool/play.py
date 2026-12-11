@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> None:
                              "the head string), to measure the run-out on its own")
     parser.add_argument("--safe-break", action="store_true",
                         help="choose the break that keeps the cue ball up and leaves a shot, dropped ball or not")
+    parser.add_argument("--side-rail-break", action="store_true",
+                        help="break from beside a long rail to drop the wing ball (drops a ball about 90%% of "
+                             "the time on tight racks)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -160,7 +163,10 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
+        if args.side_rail_break:
+            break_settings = BreakSettings(aim_for="drop", style="side_rail")
+        else:
+            break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
                           push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by)

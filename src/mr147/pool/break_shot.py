@@ -51,6 +51,7 @@ class BreakSettings:
     # "pot": best share of "drops a ball AND leaves a shot" (the real rules: a dry break ends the turn).
     # "safe": best share of "cue ball stays up AND leaves a shot", dropped ball or not. For when
     # the robot keeps shooting after a dry break, so only a scratch really hurts.
+    # "drop": best share of "drops a ball, no foul" (9-ball: a push out can fix a bad leave).
     aim_for: str = "pot"
     # A break only counts if it opens the pack: at most this many object balls may stay
     # within `unmoved_m` of where they were racked. Without this the search picked a thin
@@ -58,6 +59,22 @@ class BreakSettings:
     # half the rack untouched, so the run-out stalls on a buried ball a few shots later.
     max_unmoved_balls: int = 1
     unmoved_m: float = 0.03
+    # "grid": search the cue ball spots, hits and speeds above.
+    # "side_rail": the side-rail break good players use to drop the wing ball: cue ball a
+    # few centimetres off a long rail, an almost full hit on the 1, hard, a touch of follow.
+    # Only the versions in SIDE_RAIL_BREAKS (both rails) are judged.
+    style: str = "grid"
+
+
+# Side-rail breaks, from the 2026-12-11 break study (break_study.py, today's arm error,
+# racks with 0.5 mm between balls): (cue ball distance from the table's centre line in
+# metres, hit on the 1 in ball radii toward that rail, speed m/s, tip height).
+# Dropped a ball on 90% of 500 new racks (centre break today: 69%), but only on tight
+# racks: 91% with balls 0.1 mm apart, 70% at 1 mm, about 55% at 2 mm.
+SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.57, 0.1, 10.0, 0.2),  # drops a ball most often (90%), but the cue ball often ends with no shot
+    (0.59, -0.1, 11.0, 0.2),  # drops a little less (85%), more often leaves a shot (62% vs 33%)
+)
 
 
 @dataclass(frozen=True)
@@ -98,26 +115,32 @@ class BreakPlanner:
         racks = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.racks)]
 
         tried = []
-        for y in s.cue_ys:
-            cue_ball = (s.cue_x, y)
-            for offset in s.aim_offsets:
-                for speed in s.speeds:
-                    shot = self._shot(cue_ball, offset, speed)
-                    tried.append(self._judge(cue_ball, shot, racks))
+        if s.style == "side_rail":
+            for y, offset, speed, height in SIDE_RAIL_BREAKS:
+                for side in (1, -1):  # mirror onto the other rail: aim mirrors too
+                    cue_ball = (s.cue_x, side * y)
+                    tried.append(self._judge(cue_ball, self._shot(cue_ball, side * offset, speed, height), racks))
+        else:
+            for y in s.cue_ys:
+                cue_ball = (s.cue_x, y)
+                for offset in s.aim_offsets:
+                    for speed in s.speeds:
+                        shot = self._shot(cue_ball, offset, speed)
+                        tried.append(self._judge(cue_ball, shot, racks))
         tried.sort(key=lambda b: b.score, reverse=True)
 
         fresh = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.confirm_racks)]
         confirmed = [self._judge(b.cue_ball, b.shot, fresh) for b in tried[: s.confirm_top]]
         return max(confirmed, key=lambda b: b.score)
 
-    def _shot(self, cue_ball: Position, offset: float, speed: float) -> Shot:
+    def _shot(self, cue_ball: Position, offset: float, speed: float, height: float | None = None) -> Shot:
         """Aim at the head ball (on the foot spot), `offset` ball radii to the side of full."""
         head = FOOT_SPOT
         direction = pot_geometry.direction_deg(cue_ball, head)
         r = self.physics.table.ball_radius
         dist = distance(cue_ball, head)
         direction += math.degrees(math.atan2(offset * r, dist))
-        return Shot(direction, speed, height=self.settings.height)
+        return Shot(direction, speed, height=self.settings.height if height is None else height)
 
     def _opens_pack(self, before: TableState, after: TableState) -> bool:
         unmoved = sum(
@@ -178,4 +201,6 @@ class BreakPlanner:
             return BreakPlan(cue_ball, shot, keeps / n, leaves / keeps if keeps else 0.0, leaves / n + 0.1 * dropped / n)
         keeps_table = keeps / n
         leaves_a_shot = leaves / keeps if keeps else 0.0
+        if self.settings.aim_for == "drop":  # a ball down first; leaving a shot only breaks ties
+            return BreakPlan(cue_ball, shot, keeps_table, leaves_a_shot, keeps_table + 0.1 * keeps_table * leaves_a_shot)
         return BreakPlan(cue_ball, shot, keeps_table, leaves_a_shot, keeps_table * leaves_a_shot)
