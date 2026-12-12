@@ -100,8 +100,13 @@ class SnookerRobot:
         if self.go_for_147 and self.rules.any_colour:
             strict = replace(self.rules, any_colour=False, several_reds=False)
             plan = self.planner.plan_for(self.memory.table, break_goal(strict, self.memory.table))
-            if plan is None:
-                log.info("no shot that keeps the 147 alive: playing for the clearance")
+            if plan is None or not _leaves_a_shot(plan):
+                # The 147 shot is impossible, or leaves nothing to pot next: see whether
+                # another colour keeps the break going, and take it if it does.
+                anything = self.planner.plan_for(self.memory.table, break_goal(self.rules, self.memory.table))
+                if anything is not None and (plan is None or _leaves_a_shot(anything)):
+                    log.info("no shot that keeps the 147 alive and the break going: playing for the clearance")
+                    plan = anything
         if plan is None:
             plan = self.planner.plan_for(self.memory.table, break_goal(self.rules, self.memory.table))
         if plan is None:
@@ -153,3 +158,8 @@ class SnookerRobot:
         if CUE_BALL.value not in result.table.positions:
             raise NeedsHumanHelp("can't find the cue ball")
         return result
+
+
+def _leaves_a_shot(plan: PlannedShot) -> bool:
+    """Does the plan leave the cue ball where the next ball can be potted (or end the frame)?"""
+    return plan.position_quality > 0 or (plan.two_ahead or 0) > 0
