@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 
 from mr147.physics import PhysicsSimulator
-from mr147.snooker.robot import SnookerRobot
+from mr147.snooker.robot import NeedsHumanHelp, SnookerRobot
 from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
 from mr147.snooker.layouts import after_break_off, open_table
 from mr147.snooker.simulated_table import SimulatedTable
@@ -144,7 +144,11 @@ def play_frame(args, seed: int, physics: PhysicsSimulator, settings: PlannerSett
     started = time.time()
     reds = len(start.ball_ids("red"))
     try:
-        score = robot.play_break(args.max_shots)
+        try:
+            score = robot.play_break(args.max_shots)
+        except NeedsHumanHelp as problem:  # e.g. the cue ball went in-off
+            score, robot.last_note = robot.rules.score, f"needs help: {problem}"
+            robot.rules.phase = robot.rules.phase.FAILED
         balls_left = len(table.true_table.positions) - 1
         won = robot.rules.phase.name == "FINISHED"
         why = "" if won else (robot.last_note or robot.rules.why_failed or f"stopped after {args.max_shots} shots")
