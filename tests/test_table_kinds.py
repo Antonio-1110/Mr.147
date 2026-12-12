@@ -70,16 +70,3 @@ def test_replay_page_gets_the_cushions_and_pocket_holes():
     data = Timeline(PhysicsSimulator(CHINESE_TABLE)).to_json("")
     assert data["table"]["name"] == "chinese"
     assert len(data["table"]["pocket_r"]) == 6 and len(data["table"]["cushions"]) > 18
-
-
-def test_custom_table_takes_your_own_pocket_sizes():
-    from mr147.physics import PhysicsSimulator
-    from mr147.pool.table import CHINESE_TABLE, custom_table
-
-    table = custom_table("chinese", corner_mm=88, middle_mm=95)
-    assert table.corner_pocket_opening == 0.088 and table.middle_pocket_opening == 0.095
-    assert table.jaws == CHINESE_TABLE.jaws and table.length == CHINESE_TABLE.length
-    assert custom_table("chinese") is CHINESE_TABLE
-    PhysicsSimulator(table)  # the simulator builds it
-    with pytest.raises(ValueError):
-        custom_table("chinese", corner_mm=0.088)  # metres by mistake

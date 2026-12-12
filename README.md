@@ -212,7 +212,6 @@ Pool:
     uv run python -m mr147.pool.play --game nine --seed 0 --racks 5
     uv run python -m mr147.pool.play --game eight --seed 0 --perfect-hardware
     uv run python -m mr147.pool.play --game chinese --seed 0     # Chinese 8-ball
-    uv run python -m mr147.pool.play --game chinese --corner-pocket-mm 86 --middle-pocket-mm 92   # your table's pockets
 
 **Tables.** Each game plays on its own kind of table (`pool/table.py`, `--table` picks another):
 
