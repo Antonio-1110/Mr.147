@@ -150,6 +150,9 @@ class PlannerSettings:
     # the next two shots are planned in full after the best few shots, and the shot that
     # really leads on is played.
     trust_verify_below: float = 0.5
+    # Perfect arm: re-simulate each candidate shot with the balls listed in other orders and
+    # drop those whose outcome changes (chaotic cluster contacts that only "work" by luck).
+    trust_order_check: bool = True
     # When nothing pots at all: search again, wider (more pots, banks, kicks, combinations,
     # speeds and side spin) before giving up.
     wide_search_when_stuck: bool = True
@@ -340,6 +343,12 @@ class ShotPlanner:
             confirmed = tuple(self._rescore(p, two_ahead.get(id(c))) for p, c in tested)
         else:
             confirmed = finalists[:1]
+        if s.trust_simulation and s.trust_order_check:
+            # Drop knife-edge shots: ones whose outcome changes when the simulator merely lists
+            # the balls in another order (it then settles near-simultaneous collisions in a
+            # cluster differently). The real table won't follow such a shot either.
+            steady = tuple(p for p in confirmed if self._same_in_any_order(table, p, goal))
+            confirmed = steady or confirmed
         choice = self._choose(confirmed)
         if (s.trust_simulation and choice is not None and choice.two_ahead is not None
                 and choice.two_ahead < s.trust_verify_below):
@@ -348,6 +357,24 @@ class ShotPlanner:
             confirmed = (choice,) + tuple(p for p in confirmed if p is not choice)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
         return choice
+
+    def _same_in_any_order(self, table: TableState, plan: PlannedShot, goal: ShotGoal) -> bool:
+        """Does the shot still do its job, and leave the cue ball about where planned, when the
+        balls are handed to the simulator in a different order?"""
+        cue = self.physics.table.cue_ball
+        items = list(table.positions.items())
+        for order in (items[::-1], items[1:] + items[:1]):
+            try:
+                result = self.physics.simulate(TableState(dict(order)), plan.shot)
+            except ValueError:
+                return False
+            if result.escaped_ball_ids or not goal.is_success(result, plan.pocket) \
+                    or plan.potted_ball not in result.potted_ball_ids:
+                return False
+            stops = result.final_table.positions.get(cue)
+            if stops is None or pot_geometry.distance(stops, plan.cue_ball_stops_at) > 0.05:
+                return False
+        return True
 
     def _choose(self, shots: tuple[PlannedShot, ...]) -> PlannedShot | None:
         """The best by the one-ball-ahead score, unless looking two ahead prefers another
@@ -453,7 +480,8 @@ class ShotPlanner:
                         result = self.physics.simulate(table, Shot(direction, speed, height=height))
                     except ValueError:  # a rare numerical failure inside pooltool
                         continue
-                    if not goal.is_success(result, pot.pocket) or pot.potted_ball not in result.potted_ball_ids:
+                    if result.escaped_ball_ids or not goal.is_success(result, pot.pocket) \
+                            or pot.potted_ball not in result.potted_ball_ids:
                         continue
                     after = goal.respot(result.final_table, result)
                     then = self._next_position(after, goal.next_targets(result, after))
@@ -685,6 +713,8 @@ class ShotPlanner:
     def _try_shot(self, table: TableState, pot: PotOption, shot: Shot, goal: ShotGoal) -> _Candidate | None:
         """Simulate the shot. If it does its job, score where the cue ball ends up."""
         result = self.physics.simulate(table, shot)
+        if result.escaped_ball_ids:  # works only through a simulator glitch
+            return None
         if not goal.is_success(result, pot.pocket):
             return None
         if pot.potted_ball not in result.potted_ball_ids:

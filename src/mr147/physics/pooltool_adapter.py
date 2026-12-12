@@ -41,6 +41,11 @@ class ShotResult:
     # "cushion", "pocket" or "motion" (it started rolling, stopped, ...). Direction is
     # None once it has stopped. Used to aim bank shots.
     first_ball_path: tuple[tuple[str, Position, float | None], ...] = ()
+    # Balls the simulator let slip out past the cushions through a pocket's jaws without
+    # counting them as down (a pooltool glitch: they come to rest where the rail would be).
+    # They are counted as potted (in the nearest pocket) and also listed here, so the
+    # planner can refuse shots that only "work" through the glitch.
+    escaped_ball_ids: tuple[str, ...] = ()
 
 
 def _involves_ball(event, ball_id: str) -> bool:
@@ -236,6 +241,12 @@ class PhysicsSimulator:
                 first_ball_hit_direction = from_pooltool_velocity(object_ball_after.state.rvw[1])
                 first_ball_path.append(self._path_entry(event, first_ball_hit))
 
+        escaped = self._escaped(final_positions)
+        for ball_id in escaped:
+            where = final_positions.pop(ball_id)
+            potted.append(ball_id)
+            pockets_entered.append(min(range(len(self.pockets)), key=lambda i: math.dist(self.pockets[i], where)))
+
         if cue_id in final_positions:
             cue_ball_path.append(final_positions[cue_id])
 
@@ -249,7 +260,15 @@ class PhysicsSimulator:
             cushion_after_first_hit=cushion_after_first_hit,
             cue_ball_hits=tuple(cue_ball_hits),
             first_ball_path=tuple(first_ball_path),
+            escaped_ball_ids=tuple(escaped),
         )
+
+    def _escaped(self, final_positions: dict[str, Position]) -> list[str]:
+        """Balls at rest well outside the cushion lines (more than a ball width plus a middle
+        pocket's set-back beyond them): a ball can hang in the jaws, but never get that far."""
+        margin = self.table.ball_diameter + 0.03
+        return [b for b, (x, y) in final_positions.items()
+                if abs(x) > self.table.length / 2 + margin or abs(y) > self.table.width / 2 + margin]
 
     def _path_entry(self, event, ball_id: str) -> tuple[str, Position, float | None]:
         if event.event_type == pt.EventType.BALL_BALL:
