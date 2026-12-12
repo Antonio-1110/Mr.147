@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> None:
                              "the head string), to measure the run-out on its own")
     parser.add_argument("--safe-break", action="store_true",
                         help="choose the break that keeps the cue ball up and leaves a shot, dropped ball or not")
+    parser.add_argument("--in-order", action="store_true",
+                        help="9-ball: run every ball in order (only the ball on may drop, so no early 9 off a "
+                             "combination; the break itself is not limited)")
     parser.add_argument("--side-rail-break", action="store_true",
                         help="break from beside a long rail to drop the wing ball (drops a ball about 90%% of "
                              "the time on tight racks)")
@@ -169,7 +172,8 @@ def main(argv: list[str] | None = None) -> None:
             break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
-                          push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by)
+                          push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by,
+                          in_order=args.in_order)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))

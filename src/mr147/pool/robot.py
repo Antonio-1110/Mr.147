@@ -65,6 +65,7 @@ class PoolRobot:
         line_up: bool = False,
         keep_going_after_break: bool = False,
         push_out_if_better_by: float | None = 0.1,
+        in_order: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -87,6 +88,8 @@ class PoolRobot:
         # this much better odds of potting the ball on and then the ball after (the planner's
         # quick two-ahead estimate, for both). None: only push out when there is no pot at all.
         self.push_out_if_better_by = push_out_if_better_by
+        # 9-ball: run every ball in order (only the ball on may drop; the 9 last).
+        self.in_order = in_order
         self._hand_in_kitchen = False
         self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
         self.game = NineBallGame() if game == "nine" else EightBallGame()
@@ -133,7 +136,9 @@ class PoolRobot:
     # ---- one shot ----------------------------------------------------------------------
 
     def _goal(self):
-        return nine_ball_goal(self.game) if isinstance(self.game, NineBallGame) else eight_ball_goal(self.game)
+        if isinstance(self.game, NineBallGame):
+            return nine_ball_goal(self.game, in_order=self.in_order)
+        return eight_ball_goal(self.game)
 
     def _play_one_shot(self) -> str | None:
         table = self.memory.table

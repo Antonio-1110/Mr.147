@@ -238,6 +238,7 @@ class ShotPlanner:
         self.physics = physics
         self.settings = settings or PlannerSettings()
         self.windows = PocketWindows(physics) if self.settings.aim_through_mouth else None
+        self._verified: float | None = None  # set by _verify: how far the latest choice really leads
         self.last_search: PlanSearch | None = None  # what the latest plan_for() looked at
 
     def plan(
@@ -257,14 +258,25 @@ class ShotPlanner:
 
     def plan_for(self, table: TableState, goal: ShotGoal) -> PlannedShot | None:
         """Any game: the best shot that does what `goal` asks. None if no pot could be found."""
+        self._verified = None
         plan = self._plan_for(table, goal)
-        if plan is None and self.settings.wide_search_when_stuck:
+        verified = self._verified  # perfect arm: how far the chosen shot really leads (None = not checked)
+        dead_end_ahead = verified is not None and verified < 2.0
+        if (plan is None or dead_end_ahead) and self.settings.wide_search_when_stuck:
+            # Nothing pots, or (perfect arm) every shot looked at runs into a dead end within
+            # two shots: search again, wider, and keep the wider plan if it leads further.
             normal = self.settings
             self.settings = self.wide_settings()
             try:
-                plan = self._plan_for(table, goal, wide=True)
+                self._verified = None
+                wide_plan = self._plan_for(table, goal, wide=True)
             finally:
                 self.settings = normal
+            wide_value = self._verified
+            if wide_value is None:  # not checked: its position looked solid (or it ends the game)
+                wide_value = 2.0 if wide_plan is not None and (wide_plan.two_ahead or 0.0) >= self.settings.trust_verify_below else 0.0
+            if plan is None or (wide_plan is not None and wide_value > verified):
+                plan = wide_plan
         return plan
 
     def wide_settings(self) -> PlannerSettings:
@@ -400,6 +412,7 @@ class ShotPlanner:
                 best, best_value = p, value
             if value >= 2.0:  # two real shots follow (or the game is won): good enough
                 break
+        self._verified = best_value
         return best
 
     def _shots_that_follow(self, table: TableState, goal: ShotGoal | None) -> float:
