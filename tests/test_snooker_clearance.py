@@ -93,3 +93,15 @@ def test_break_goal_knows_the_next_shot():
     next_goal = goal.next_goal(result, after)
     assert next_goal is not None and next_goal.targets == {"black", "pink"}  # any colour after the last red
     assert next_goal.combination_onto is None  # no colour combinations
+
+
+def test_a_ball_left_outside_the_cushions_counts_as_potted_and_escaped():
+    from mr147.physics import PhysicsSimulator
+    from mr147.snooker.table import TABLE_LENGTH, TABLE_WIDTH
+
+    physics = PhysicsSimulator()
+    # Where frame 400 left the brown: 17 cm past the long cushion, by a corner pocket.
+    positions = {"white": (0.0, 0.3), "brown": (-1.68, -1.06), "black": (0.5, 0.0)}
+    assert physics._escaped(positions) == ["brown"]
+    in_the_jaws = {"pink": (TABLE_LENGTH / 2 + 0.03, TABLE_WIDTH / 2 + 0.03)}
+    assert physics._escaped(in_the_jaws) == []

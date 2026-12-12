@@ -368,7 +368,8 @@ class ShotPlanner:
                 result = self.physics.simulate(TableState(dict(order)), plan.shot)
             except ValueError:
                 return False
-            if not goal.is_success(result, plan.pocket) or plan.potted_ball not in result.potted_ball_ids:
+            if result.escaped_ball_ids or not goal.is_success(result, plan.pocket) \
+                    or plan.potted_ball not in result.potted_ball_ids:
                 return False
             stops = result.final_table.positions.get(cue)
             if stops is None or pot_geometry.distance(stops, plan.cue_ball_stops_at) > 0.05:
@@ -479,7 +480,8 @@ class ShotPlanner:
                         result = self.physics.simulate(table, Shot(direction, speed, height=height))
                     except ValueError:  # a rare numerical failure inside pooltool
                         continue
-                    if not goal.is_success(result, pot.pocket) or pot.potted_ball not in result.potted_ball_ids:
+                    if result.escaped_ball_ids or not goal.is_success(result, pot.pocket) \
+                            or pot.potted_ball not in result.potted_ball_ids:
                         continue
                     after = goal.respot(result.final_table, result)
                     then = self._next_position(after, goal.next_targets(result, after))
@@ -711,6 +713,8 @@ class ShotPlanner:
     def _try_shot(self, table: TableState, pot: PotOption, shot: Shot, goal: ShotGoal) -> _Candidate | None:
         """Simulate the shot. If it does its job, score where the cue ball ends up."""
         result = self.physics.simulate(table, shot)
+        if result.escaped_ball_ids:  # works only through a simulator glitch
+            return None
         if not goal.is_success(result, pot.pocket):
             return None
         if pot.potted_ball not in result.potted_ball_ids:
