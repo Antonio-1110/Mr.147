@@ -3,7 +3,7 @@
 import random
 
 from mr147.snooker.balls import CUE_BALL, make_red_id
-from mr147.snooker.table import BALL_DIAMETER, SPOTS, TABLE_LENGTH, TABLE_WIDTH, Position, distance
+from mr147.snooker.table import BALL_DIAMETER, SPOTS, TABLE_LENGTH, TABLE_WIDTH, Position, distance, respot_position
 from mr147.table_memory.table_state import TableState
 
 
@@ -83,7 +83,7 @@ def after_break_off(rng: random.Random, physics, max_tries: int = 200) -> TableS
         for ball_id in result.potted_ball_ids:
             colour = colour_of(ball_id)
             if colour != Colour.RED:
-                table = table.with_ball_at(colour.value, SPOTS[colour])
+                table = table.with_ball_at(colour.value, respot_position(colour, table.positions_except(colour.value)))
         red_ids = table.ball_ids(Colour.RED)
         if len(red_ids) < 12:
             continue

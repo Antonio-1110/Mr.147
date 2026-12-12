@@ -83,6 +83,32 @@ CHINESE_TABLE = GameTable(
 TABLES = {"american": AMERICAN_TABLE, "chinese": CHINESE_TABLE}
 
 
+def custom_table(kind: str = "chinese", corner_mm: float | None = None, middle_mm: float | None = None,
+                 length_mm: float | None = None, width_mm: float | None = None) -> GameTable:
+    """A table like `kind` but with your own measurements (millimetres; None = keep kind's).
+
+    E.g. the hall's Chinese 8-ball table once its pockets are measured:
+        custom_table("chinese", corner_mm=86, middle_mm=92)
+    The simulator, pocket windows and replay page all read the pockets from this.
+    """
+    import dataclasses
+
+    base = TABLES[kind]
+    changes = {}
+    if corner_mm is not None:
+        changes["corner_pocket_opening"] = corner_mm / 1000
+    if middle_mm is not None:
+        changes["middle_pocket_opening"] = middle_mm / 1000
+    if length_mm is not None:
+        changes["length"] = length_mm / 1000
+    if width_mm is not None:
+        changes["width"] = width_mm / 1000
+    for name, value in changes.items():
+        if not 0.05 < value < 4.0:
+            raise ValueError(f"{name} = {value:.3f} m does not look like a pool table measurement")
+    return dataclasses.replace(base, **changes) if changes else base
+
+
 def is_on_table(position: Position, slack: float = 0.0) -> bool:
     """Could a ball centre be at this position? `slack` allows for measurement error.
 

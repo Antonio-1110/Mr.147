@@ -221,10 +221,17 @@ class TableMemory:
         return reasons, look_closer
 
     def _is_on_its_spot(self, frame: DetectionFrame, colour: Colour | str) -> bool:
-        spot = self.balls.spots.get(colour)
-        return spot is not None and any(
+        """Is the colour back on a spot? Its own, or (snooker: when its own spot was taken)
+        another colour's."""
+        if self.balls.spots.get(colour) is None:
+            return False
+        before = self.table.positions.get(str(colour)) if self.table is not None else None
+        return any(
             d.colour == colour and distance(d.position, spot) <= self.settings.on_spot_tolerance
+            and (spot == self.balls.spots[colour] or before is None
+                 or distance(before, spot) > self.settings.on_spot_tolerance)
             for d in frame.detections
+            for spot in self.balls.spots.values()
         )
 
     def _save(self, frame: DetectionFrame, potted: Counter, shot_number: int) -> None:

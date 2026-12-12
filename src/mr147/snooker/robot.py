@@ -17,7 +17,8 @@ from mr147.interfaces.cue_arm import CueArm
 from mr147.interfaces.vision import DetectionFrame, VisionSystem
 from mr147.snooker.rules import PerfectBreak
 from mr147.shot_planner import PlannedShot, ShotPlanner
-from mr147.snooker.balls import CUE_BALL, Colour
+from mr147.snooker.balls import CUE_BALL, Colour, colour_of
+from mr147.snooker.shot_goal import break_goal
 from mr147.table_memory import FrameCheck, TableMemory, TableState
 
 log = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class SnookerRobot:
         planner: ShotPlanner,
         better_views_before_giving_up: int = 3,
         on_plan: Callable[[TableState, PlannedShot], None] | None = None,
+        clearance: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -54,12 +56,17 @@ class SnookerRobot:
         self.on_plan = on_plan  # e.g. save a picture of each planned shot
         self.memory = TableMemory()
         self.rules: PerfectBreak | None = None
+        # False: the strict 147 (black after every red). True: a normal clearance (any colour
+        # after a red, several reds in one shot are fine): clear the table, whatever the score.
+        self.clearance = clearance
+        self.last_note = ""  # why the break ended
 
     def play_break(self, max_shots: int = 40) -> int:
         """Play until the break is over. Returns the score."""
         self.look_at_table()
         for _ in range(max_shots):
             report = self.play_one_shot()
+            self.last_note = report.note
             if self.rules.is_over or report.plan is None:
                 log.info("break over: %d (%s)", report.score, report.note or self.rules.phase.name)
                 break
@@ -73,7 +80,7 @@ class SnookerRobot:
 
         result = self._look_until_believable(check)
         reds = result.table.count_by_colour()[Colour.RED]
-        self.rules = PerfectBreak.starting_with(reds)
+        self.rules = PerfectBreak.starting_with(reds, clearance=self.clearance)
         log.info("%d reds on the table, best possible break %d", reds, self.rules.best_possible_score())
 
     def play_one_shot(self) -> ShotReport:
@@ -84,9 +91,11 @@ class SnookerRobot:
 
         # Plan.
         respotted = self.rules.colours_respotted_if_potted()
-        plan = self.planner.plan(self.memory.table, ball_on, self.rules.ball_on_after_this_one(), respotted)
+        plan = self.planner.plan_for(self.memory.table, break_goal(self.rules, self.memory.table))
         if plan is None:
-            return ShotReport(None, None, self.rules.score, f"no way to pot the {ball_on}")
+            wanted = " or ".join(str(c) for c in self.rules.balls_on())
+            return ShotReport(None, None, self.rules.score, f"no way to pot the {wanted}")
+        ball_on = colour_of(plan.potted_ball)
         log.info(
             "shot %d: %s into pocket %d  chance %.0f%%  position %.2f  cue ball stops at (%.2f, %.2f)",
             self.memory.shots_played + 1,
@@ -110,7 +119,8 @@ class SnookerRobot:
             )
 
         result = self._look_until_believable(check)
-        self.rules.record_shot(result.potted)
+        nominated = colour_of(plan.target) if ball_on != Colour.RED else None
+        self.rules.record_shot(result.potted, nominated)
         return ShotReport(plan, result, self.rules.score, self.rules.why_failed or "")
 
     def _look_until_believable(self, check: FrameChecker) -> FrameCheck:
