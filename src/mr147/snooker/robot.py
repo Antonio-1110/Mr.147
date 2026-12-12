@@ -11,7 +11,7 @@ This file only connects the parts. Every decision belongs to one of them:
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mr147.interfaces.cue_arm import CueArm
 from mr147.interfaces.vision import DetectionFrame, VisionSystem
@@ -48,6 +48,7 @@ class SnookerRobot:
         better_views_before_giving_up: int = 3,
         on_plan: Callable[[TableState, PlannedShot], None] | None = None,
         clearance: bool = False,
+        go_for_147: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -59,6 +60,10 @@ class SnookerRobot:
         # False: the strict 147 (black after every red). True: a normal clearance (any colour
         # after a red, several reds in one shot are fine): clear the table, whatever the score.
         self.clearance = clearance
+        # With clearance: play every shot as the strict 147 would (one red, then the black),
+        # and only when that has no shot at all fall back to anything legal that keeps the
+        # break going (another colour, two reds at once).
+        self.go_for_147 = go_for_147
         self.last_note = ""  # why the break ended
 
     def play_break(self, max_shots: int = 40) -> int:
@@ -91,7 +96,14 @@ class SnookerRobot:
 
         # Plan.
         respotted = self.rules.colours_respotted_if_potted()
-        plan = self.planner.plan_for(self.memory.table, break_goal(self.rules, self.memory.table))
+        plan = None
+        if self.go_for_147 and self.rules.any_colour:
+            strict = replace(self.rules, any_colour=False, several_reds=False)
+            plan = self.planner.plan_for(self.memory.table, break_goal(strict, self.memory.table))
+            if plan is None:
+                log.info("no shot that keeps the 147 alive: playing for the clearance")
+        if plan is None:
+            plan = self.planner.plan_for(self.memory.table, break_goal(self.rules, self.memory.table))
         if plan is None:
             wanted = " or ".join(str(c) for c in self.rules.balls_on())
             return ShotReport(None, None, self.rules.score, f"no way to pot the {wanted}")

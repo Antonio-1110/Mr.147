@@ -10,10 +10,12 @@ See the robot's eyes at work, and a picture of every planned shot:
     uv run python -m mr147.snooker.play --seed 0 --camera models/snooker.pt --pictures outputs/break0
 
 Clear the table with a perfect arm, from tables left by a break-off, 30 frames in a row
-(the planner trusts its simulation; any colour after a red; prints one line per frame):
+(the planner trusts its simulation; goes for 147, another colour only when the black has no
+shot; prints one line per frame):
 
     uv run python -m mr147.snooker.play --perfect-hardware --layout after-break --seed 300 --frames 30
-    uv run python -m mr147.snooker.play --perfect-hardware --maximum ...   # the strict 147 instead
+    uv run python -m mr147.snooker.play --perfect-hardware --any-colour ...   # just clear, any colour
+    uv run python -m mr147.snooker.play --perfect-hardware --maximum ...      # strict 147: no black, no break
 
 See every shot the planner considered, on one web page (no 3D needed):
 
@@ -54,8 +56,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--layout", choices=("open", "after-break"), default="open",
                         help="open: reds spread out; after-break: a racked table after a random break-off")
     parser.add_argument("--maximum", action="store_true",
-                        help="the strict 147 (black after every red). Default: a normal clearance, any colour "
-                             "after a red")
+                        help="the strict 147: black after every red, and the break ends if there is no black")
+    parser.add_argument("--any-colour", action="store_true",
+                        help="just clear the table: take whichever colour after a red gives the best position. "
+                             "Default: go for 147 (black after every red), another colour only when the black "
+                             "has no shot")
     parser.add_argument("--no-combinations", action="store_true", help="don't plan red-onto-red combinations")
     parser.add_argument("--frames", type=int, default=1, help="play this many layouts (seed, seed+1, ...)")
     parser.add_argument("--quick", action="store_true", help="smaller search: faster but weaker")
@@ -139,7 +144,7 @@ def play_frame(args, seed: int, physics: PhysicsSimulator, settings: PlannerSett
         recorder = PlanRecorder(physics, f"Snooker, layout {seed}")
         planner, cue_arm = recorder.watch_planner(planner), recorder.watch_cue_arm(table)
     robot = SnookerRobot(vision=vision, cue_arm=cue_arm, planner=planner, on_plan=on_plan,
-                         clearance=not args.maximum)
+                         clearance=not args.maximum, go_for_147=not args.any_colour)
 
     started = time.time()
     reds = len(start.ball_ids("red"))
