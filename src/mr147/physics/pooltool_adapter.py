@@ -59,6 +59,9 @@ def to_pooltool_direction(direction_deg: float) -> float:
     return (90.0 - direction_deg) % 360
 
 
+MAX_EVENTS = 5000  # per shot; see PhysicsSimulator._run
+
+
 class PhysicsSimulator:
     def __init__(self, table: GameTable = SNOOKER_TABLE):
         self.table = table
@@ -189,7 +192,10 @@ class PhysicsSimulator:
             b=shot.height,
         )
         system = pt.System(cue=cue, table=self.pooltool_table, balls=balls)
-        pt.simulate(system, inplace=True)
+        # A ball can get trapped bouncing between two rounded jaws (tight Chinese 8-ball
+        # pockets, seen at 80 mm corners), and pooltool then never finishes. A break is
+        # about 100 events, so stop there and leave the trapped ball in the jaws.
+        pt.simulate(system, inplace=True, max_events=MAX_EVENTS)
         return system
 
     def _read_result(self, system: pt.System, cue_ball_start: Position) -> ShotResult:

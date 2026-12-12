@@ -114,14 +114,18 @@ def _walk_round_pose(pose):
 
 def robot_eyes(table: SimulatedPoolTable, finder: str = "rendered", reader: str | None = None,
                ball_set: str = "modern", seed: int = 0, width: int = 1280, height: int = 720,
-               camera_effects_on: bool = True, renderer=None) -> WalkingEyes:
-    """The real vision chain looking at the simulated pool table through a rendered head camera."""
+               camera_effects_on: bool = True, renderer=None, game_table=None) -> WalkingEyes:
+    """The real vision chain looking at the simulated pool table through a rendered head camera.
+
+    `game_table` (mr147.pool.table's GameTable, default American) sets the size and pockets
+    the camera sees, e.g. a Chinese 8-ball table."""
     from mr147.vision.camera_vision import CameraVision
     from mr147.vision.pool_balls import PoolBallStyle
     from mr147.vision.scene import CameraPose, Renderer, random_look
     from mr147.vision.sim_camera import PerfectDetector, SimCamera
-    from mr147.vision.table import POOL
+    from mr147.vision.table import POOL as AMERICAN, pool_spec
 
+    POOL = pool_spec(game_table) if game_table is not None else AMERICAN
     rng = np.random.default_rng(seed)
     look = random_look(rng, POOL)
     look.pool_balls = PoolBallStyle.random(rng, ball_set=ball_set)  # the hall's set (Tony's: modern)
