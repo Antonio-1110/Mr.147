@@ -5,7 +5,8 @@
     uv run python -m mr147.pool.play --game chinese --seed 0   # Chinese 8-ball, on a Chinese table
 
 Each game plays on its own kind of table (American 9-ball and 8-ball: wide pockets with
-angled jaws; Chinese 8-ball: tight pockets with rounded jaws). --table picks another.
+angled jaws; Chinese 8-ball: tight pockets with rounded jaws). --table picks another,
+--pockets 85,90 sets measured pocket openings (mm).
     uv run python -m mr147.pool.play --racks 10          # summary over 10 racks
     uv run python -m mr147.pool.play --seed 0 --show-plans outputs/pool-plans.html
                                     # a web page with every shot considered, rack by rack
@@ -34,7 +35,7 @@ from mr147.pool.break_shot import BreakPlanner, BreakSettings
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
-from mr147.pool.table import TABLES
+from mr147.pool.table import TABLES, with_pockets
 from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
 
 # game -> (name for people, rules the robot plays by, the table it is played on)
@@ -51,6 +52,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--game", choices=tuple(GAMES), default="nine",
                         help="nine (American 9-ball), eight (American 8-ball) or chinese (Chinese 8-ball)")
     parser.add_argument("--table", choices=tuple(TABLES), help="table kind; default: the game's own")
+    parser.add_argument("--pockets", metavar="CORNER,MIDDLE",
+                        help="pocket openings in mm (gap between the jaws), e.g. 85,90 for a measured hall table; "
+                             "default: the table kind's own")
     parser.add_argument("--seed", type=int, default=0, help="which rack to play (first one, with --racks)")
     parser.add_argument("--racks", type=int, default=1, help="play this many racks and print a summary")
     parser.add_argument("--aim-error-deg", type=float, default=0.03, help="cue arm aim error (1 sd)")
@@ -111,7 +115,12 @@ def main(argv: list[str] | None = None) -> None:
     plan_arm, plan_camera_m = (todays_arm, camera_mm / 1000) if trust else (arm or CueArmError(0, 0, 0), camera_m)
 
     name, rules, own_table = GAMES[args.game]
-    physics = PhysicsSimulator(TABLES[args.table or own_table])
+    game_table = TABLES[args.table or own_table]
+    if args.pockets:
+        corner_mm, middle_mm = (float(v) for v in args.pockets.split(","))
+        game_table = with_pockets(game_table, corner_mm / 1000, middle_mm / 1000)
+        name += f" ({corner_mm:g} mm corners, {middle_mm:g} mm middles)"
+    physics = PhysicsSimulator(game_table)
     if args.table and args.table != own_table:
         name += f" on a {args.table} table"
     rack = nine_ball_rack if rules == "nine" else eight_ball_rack
@@ -149,7 +158,8 @@ def main(argv: list[str] | None = None) -> None:
                 from mr147.vision.scene import Renderer
 
                 renderer = Renderer(1280, 720, seed=seed)
-            vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer)
+            vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer,
+                                game_table=physics.table)
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 

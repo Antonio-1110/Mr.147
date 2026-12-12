@@ -42,6 +42,10 @@ Make pictures (on your Mac), for snooker or pool:
 
     uv run mr147-gen --game snooker --layouts 500 --views 4
     uv run mr147-gen --game pool --layouts 500 --views 4
+    uv run mr147-gen --game pool --table chinese --layouts 5 --views 2   # Chinese 8-ball tables
+    uv run mr147-gen --game pool --table mixed --layouts 500 --views 4   # both kinds, one detector
+
+`--pockets 84,88` draws a Chinese table with those pocket openings (mm), e.g. ones you measured.
 
 Check that the boxes sit on the balls and pockets:
 
@@ -217,6 +221,10 @@ Pool:
 Balls are 57.15 mm on both. The Chinese pockets throw out balls that come in at an
 angle the American ones would take (a middle pocket takes about 15-30 degrees off
 straight instead of 60).
+
+The table sizes live only in `pool/table.py`; the simulator and the training pictures
+both read them. To try a measured table: `pool.play --game chinese --pockets 84,88`
+(corner, middle, in mm, measured between the jaw noses).
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works
