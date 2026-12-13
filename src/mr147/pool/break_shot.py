@@ -82,7 +82,7 @@ SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 
 # The most repeatable break found by pool.break_repeat (2026-12-12): side-rail spot, as
 # SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
-DISPLAY_BREAK: tuple[float, float, float, float] = (0.57, 0.0, 9.0, -0.3)
+DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
 
 
 @dataclass(frozen=True)

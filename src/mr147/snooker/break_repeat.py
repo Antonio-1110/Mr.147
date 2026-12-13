@@ -28,6 +28,11 @@ from mr147.snooker.break_study import Candidate
 from mr147.snooker.layouts import full_rack
 from mr147.snooker.table import BAULK_LINE_X, distance
 
+# The most repeatable break-off found (2026-12-13, 60 racks per error level): gentle, thin
+# on the back-corner red, a touch of left side. Today's error: 98% leave a red to pot,
+# reds spread 3.5 cm; with a racking template 0.6-1.1 cm.
+DISPLAY_BREAK_OFF = Candidate(0.2, "back corner", 0.3, 4.0, -0.35, 0.0)
+
 SNOOKER_NUDGE = {"today": 0.0005, "template": 0.0001, "precise": 0.0001, "perfect": 0.00002, "arm_only": 0.00002,
                  "rack_only": 0.0005, "template_rack_only": 0.0001, "place_only": 0.00002, "half_arm_template": 0.0001}
 

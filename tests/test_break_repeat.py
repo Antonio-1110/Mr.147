@@ -43,3 +43,12 @@ def test_snooker_quick_run_writes_rows(tmp_path):
     sbr.main(["--trials", "2", "--conditions", "perfect", "--out", str(out)])
     rows = json.load(open(out))["rows"]
     assert len(rows) == 2 and all(0 <= r["score"] <= 1 and 0 <= r["useful"] <= 1 for r in rows)
+
+
+def test_display_break_plays_the_same_break_every_time():
+    from mr147.physics import PhysicsSimulator
+    from mr147.pool.break_shot import DISPLAY_BREAK, BreakPlanner, BreakSettings
+    from mr147.pool.table import POOL_TABLE
+    planner = BreakPlanner(PhysicsSimulator(POOL_TABLE), "nine", BreakSettings(style="display"))
+    a, b = planner.plan(random.Random(1)), planner.plan(random.Random(2))
+    assert a == b and a.cue_ball[1] == DISPLAY_BREAK[0]
