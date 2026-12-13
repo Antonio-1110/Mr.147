@@ -63,7 +63,10 @@ class BreakSettings:
     # "side_rail": the side-rail break good players use to drop the wing ball: cue ball a
     # few centimetres off a long rail, an almost full hit on the 1, hard, a touch of follow.
     # Only the versions in SIDE_RAIL_BREAKS (both rails) are judged.
+    # "display": always the one break in `display` (no search, same rail every time), for a
+    # display robot that should break the same way each time (see pool.break_repeat).
     style: str = "grid"
+    display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
 
 
 # Side-rail breaks, from the 2026-12-11 break study (break_study.py, today's arm error,
@@ -75,6 +78,11 @@ SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
     (0.57, 0.1, 10.0, 0.2),  # drops a ball most often (90%), but the cue ball often ends with no shot
     (0.59, -0.1, 11.0, 0.2),  # drops a little less (85%), more often leaves a shot (62% vs 33%)
 )
+
+
+# The most repeatable break found by pool.break_repeat (2026-12-12): side-rail spot, as
+# SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
+DISPLAY_BREAK: tuple[float, float, float, float] = (0.57, 0.0, 9.0, -0.3)
 
 
 @dataclass(frozen=True)
@@ -114,6 +122,10 @@ class BreakPlanner:
         self._arm_rng = random.Random(rng.random())
         racks = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.racks)]
 
+        if s.style == "display":  # no search: the same break every time
+            y, offset, speed, height = s.display or DISPLAY_BREAK
+            cue_ball = (s.cue_x, y)
+            return BreakPlan(cue_ball, self._shot(cue_ball, offset, speed, height), 1.0, 1.0, 1.0)
         tried = []
         if s.style == "side_rail":
             for y, offset, speed, height in SIDE_RAIL_BREAKS:

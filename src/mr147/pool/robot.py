@@ -17,7 +17,7 @@ aimed at, and for the 8 the pocket we aimed at). What went down is what vision s
 import logging
 import random
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from mr147.interfaces.cue_arm import CueArm
@@ -50,6 +50,9 @@ class RunReport:
     note: str
     break_result: str = ""  # "potted", "dry" (nothing dropped) or "scratch"
     balls_on_break: int = 0
+    # Each shot after the break as "ball->pocket number" (the shot the robot chose to play),
+    # "push" for a push out. Lets a display check whether two racks were cleared the same way.
+    shot_list: list[str] = field(default_factory=list)
 
 
 class PoolRobot:
@@ -92,6 +95,7 @@ class PoolRobot:
         self.game = NineBallGame() if game == "nine" else EightBallGame()
         self.balls_potted = 0
         self.shots = 0
+        self.shot_list: list[str] = []
 
     def run_rack(self, max_shots: int = 30, rng: random.Random | None = None) -> RunReport:
         """Break and try to clear the table. Returns how it went."""
@@ -117,7 +121,7 @@ class PoolRobot:
         while note is None and self.shots < max_shots:
             note = self._play_one_shot()
         report = RunReport(self.balls_potted, self.shots, self.game.winner == 0, note or "shot limit",
-                           break_result, balls_on_break)
+                           break_result, balls_on_break, list(self.shot_list))
         log.info("run over: %d balls in %d shots (%s)", report.balls_potted, report.shots, report.note)
         return report
 
@@ -185,6 +189,7 @@ class PoolRobot:
             100 * plan.chance_of_potting, 100 * plan.chance_break_continues, 100 * plan.position_quality,
             "" if plan.two_ahead is None else f"  two ahead {100 * plan.two_ahead:.0f}%",
         )
+        self.shot_list.append(f"{number_of(plan.target)}->{plan.pocket}")
         self.cue_arm.play(plan.shot)
         return self._after_shot(
             first_ball_hit=number_of(plan.target), aimed_pocket=plan.pocket, is_break=False, meant_to_pot=plan.potted_ball
@@ -197,6 +202,7 @@ class PoolRobot:
             return "no pot from here, and no push out that leaves one"
         log.info("shot %d: push out (%s): roll the cue ball to (%.2f, %.2f), leaving a %.0f%% pot",
                  self.shots + 1, why, *plan.cue_ball_stops_at, 100 * plan.score)
+        self.shot_list.append("push")
         self.cue_arm.play(plan.shot)
         self.shots += 1
         check = self._look(first=False)
