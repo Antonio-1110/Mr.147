@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from mr147.physics import PhysicsSimulator
+from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import BreakPlanner, BreakSettings
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.robot import PoolRobot
@@ -94,6 +95,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--side-rail-break", action="store_true",
                         help="break from beside a long rail to drop the wing ball (drops a ball about 90%% of "
                              "the time on tight racks)")
+    parser.add_argument("--display-break", action="store_true",
+                        help="display mode: the rack is set up in the same order every time and the robot plays "
+                             "the same break (break_shot.DISPLAY_BREAK) with no search; prints whether racks were "
+                             "cleared with the same shots")
+    parser.add_argument("--rack-gap", type=float, default=0.0005,
+                        help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -137,8 +144,10 @@ def main(argv: list[str] | None = None) -> None:
         settings.position_from_chance = args.position_from_chance
         if not args.banks:
             settings.banks_to_try = settings.kicks_to_try = 0
+        order = random.Random(RACK_ORDER_SEED) if args.display_break and rules == "nine" else None
+        start = rack(random.Random(seed), args.rack_gap, order=order) if order else rack(random.Random(seed), args.rack_gap)
         table = SimulatedPoolTable(
-            rack(random.Random(seed)), physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed
+            start, physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed
         )
         planner, cue_arm, recorder = ShotPlanner(physics, settings), table, None
         vision, hand = table, table
@@ -163,7 +172,9 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        if args.side_rail_break:
+        if args.display_break:
+            break_settings = BreakSettings(style="display")
+        elif args.side_rail_break:
             break_settings = BreakSettings(aim_for="drop", style="side_rail")
         else:
             break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
@@ -194,6 +205,7 @@ def main(argv: list[str] | None = None) -> None:
             f"rack {seed}: {'CLEARED' if report.won else 'stopped'}  {report.balls_potted} balls in "
             f"{report.shots} shots ({report.note}, {time.time() - started:.0f}s)  "
             f"break: {report.break_result}, {report.balls_on_break} down"
+            + (f"  shots: {' '.join(report.shot_list)}" if args.display_break else "")
         )
     if args.racks > 1:
         cleared = sum(r.won for r in results)
@@ -203,6 +215,11 @@ def main(argv: list[str] | None = None) -> None:
         for kind in sorted(breaks):
             group = [r for r in results if r.break_result == kind]
             print(f"  after a {kind} break: {sum(r.won for r in group)} of {len(group)} cleared")
+        if args.display_break:
+            ways = Counter(tuple(r.shot_list) for r in results if r.won)
+            print(f"cleared in {len(ways)} different ways (shot orders); most common used {ways.most_common(1)[0][1] if ways else 0} times")
+            for way, n in ways.most_common(5):
+                print(f"  {n} x  {' '.join(way)}")
 
 
 if __name__ == "__main__":
