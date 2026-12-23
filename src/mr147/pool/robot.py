@@ -25,6 +25,7 @@ from mr147.interfaces.vision import DetectionFrame, ViewRequest, VisionSystem
 from mr147.pool.ball_in_hand import place_and_plan
 from mr147.pool.balls import CUE_BALL, EIGHT_BALL, ball_id, describe, number_of
 from mr147.pool.break_shot import BreakPlanner
+from mr147.pool.chinese_eight_ball import ChineseEightBallGame
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
@@ -34,6 +35,9 @@ from mr147.shot_planner import ShotPlanner
 from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, FrameCheck, TableMemory
 
 log = logging.getLogger(__name__)
+
+
+GAME_RULES = {"nine": NineBallGame, "eight": EightBallGame, "chinese": ChineseEightBallGame}
 
 
 class PlacesBalls(Protocol):
@@ -62,7 +66,7 @@ class PoolRobot:
         cue_arm: CueArm,
         hand: PlacesBalls,
         planner: ShotPlanner,
-        game: str = "nine",  # "nine" or "eight"
+        game: str = "nine",  # "nine", "eight" or "chinese"
         break_planner: BreakPlanner | None = None,
         better_views_before_giving_up: int = 3,
         line_up: bool = False,
@@ -95,7 +99,7 @@ class PoolRobot:
         self.in_order = in_order
         self._hand_in_kitchen = False
         self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
-        self.game = NineBallGame() if game == "nine" else EightBallGame()
+        self.game = GAME_RULES[game]()
         self.balls_potted = 0
         self.shots = 0
         self.shot_list: list[str] = []
@@ -132,8 +136,8 @@ class PoolRobot:
         """Forget the break's foul or miss: the robot plays on, and may push out as after a legal break."""
         game = self.game
         game.shooter, game.last_foul, game.ball_in_hand = 0, None, False
-        game.fouls_in_a_row[0] = 0
-        if hasattr(game, "push_out_available"):
+        if isinstance(game, NineBallGame):  # 8-ball counts no fouls and has no push out
+            game.fouls_in_a_row[0] = 0
             game.push_out_available = True
         self._hand_in_kitchen = scratched
 
@@ -155,7 +159,7 @@ class PoolRobot:
                 self.hand.place_ball("white", HEAD_SPOT)
                 self._look(first=False)
                 table = self.memory.table
-            else:
+            elif isinstance(self.game, NineBallGame):
                 self.game.push_out_available = False  # it is ball in hand now, not a push out
         if placed is not None:
             spot, plan = placed

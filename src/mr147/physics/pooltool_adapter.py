@@ -12,7 +12,7 @@ So x and y swap and shift. All conversion happens in this file and nowhere else.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import attrs
 import pooltool as pt
@@ -46,6 +46,10 @@ class ShotResult:
     # They are counted as potted (in the nearest pocket) and also listed here, so the
     # planner can refuse shots that only "work" through the glitch.
     escaped_ball_ids: tuple[str, ...] = ()
+    # The smallest x each object ball that moved reached (x runs from the head end, negative,
+    # to the foot end), read at its events. Chinese 8-ball counts the balls a break
+    # sends back over the head string.
+    lowest_x: dict[str, float] = field(default_factory=dict)
 
 
 def _involves_ball(event, ball_id: str) -> bool:
@@ -221,7 +225,13 @@ class PhysicsSimulator:
         cue_ball_hits: list[str] = []
         cue_ball_path = [cue_ball_start]
         first_ball_path: list[tuple[str, Position, float | None]] = []
+        lowest_x: dict[str, float] = {}
         for event in system.events:
+            for agent in event.agents:
+                if agent.agent_type == pt.events.AgentType.BALL and agent.id != cue_id:
+                    x, _ = self.from_pooltool_position(event.get_ball(agent.id, initial=False).state.rvw[0])
+                    lowest_x[agent.id] = min(x, lowest_x.get(agent.id, x))
+
             if first_ball_hit is not None and _involves_ball(event, first_ball_hit):
                 first_ball_path.append(self._path_entry(event, first_ball_hit))
 
@@ -267,6 +277,7 @@ class PhysicsSimulator:
             cue_ball_hits=tuple(cue_ball_hits),
             first_ball_path=tuple(first_ball_path),
             escaped_ball_ids=tuple(escaped),
+            lowest_x=lowest_x,
         )
 
     def _escaped(self, final_positions: dict[str, Position]) -> list[str]:

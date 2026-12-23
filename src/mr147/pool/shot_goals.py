@@ -13,7 +13,8 @@ It doesn't plan safeties: the robot is meant to clear the rack in one visit.
 import copy
 
 from mr147.physics import ShotResult
-from mr147.pool.balls import ball_id, number_of
+from mr147.pool.balls import EIGHT_BALL, ball_id, number_of
+from mr147.pool.chinese_eight_ball import break_points
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
@@ -34,6 +35,7 @@ def outcome_of(result: ShotResult, called_pocket: int | None = None) -> ShotOutc
         pockets={number_of(b): p for b, p in zip(result.potted_ball_ids, result.pockets_entered)},
         cushion_after_contact=result.cushion_after_first_hit,
         called_pocket=called_pocket,
+        break_points=break_points(result),  # only a Chinese 8-ball break looks at it
     )
 
 
@@ -69,11 +71,16 @@ def _goal(game: PoolGame, combinations: bool = False, in_order: bool = False) ->
         return [ball_id(n) for n in _legal_first_balls(after) if ball_id(n) in table_after.positions]
 
     def balls_to_clear(table_after: TableState) -> list[str]:
+        if isinstance(game, EightBallGame) and not game.table_is_open:  # not the other player's balls
+            mine = game.groups[shooter].balls | {EIGHT_BALL}
+            return [b for b in table_after.positions if number_of(b) in mine]
         return [b for b in table_after.positions if b != "white"]
 
     targets = frozenset(ball_id(n) for n in _legal_first_balls(game))
 
     def combination_onto(table: TableState) -> list[str]:
+        if isinstance(game, EightBallGame):  # one of ours off another of ours; never the 8
+            return [b for b in table.positions if b in targets and number_of(b) != EIGHT_BALL]
         # Any ball potted on a legal shot counts in 9-ball, so any ball is worth a combination.
         return [b for b in table.positions if b != "white" and b not in targets]
 
@@ -89,9 +96,10 @@ def _goal(game: PoolGame, combinations: bool = False, in_order: bool = False) ->
     )
 
 
-def eight_ball_goal(game: EightBallGame) -> ShotGoal:
-    """Pot one of your own balls (or the 8 into the pocket we aim at) and keep the table."""
-    return _goal(game)
+def eight_ball_goal(game: EightBallGame, combinations: bool = True) -> ShotGoal:
+    """Pot one of your own balls (or the 8 into the pocket we aim at) and keep the table.
+    A combination is one of your balls potted off another of yours."""
+    return _goal(game, combinations)
 
 
 def nine_ball_goal(game: NineBallGame, combinations: bool = True, in_order: bool = False) -> ShotGoal:

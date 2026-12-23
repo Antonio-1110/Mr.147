@@ -36,6 +36,7 @@ class SimulatedPoolTable:
         self.rng = random.Random(random_seed)
         self.shots_played = 0
         self.last_result = None
+        self.first_result = None  # the break's, so its legality can be reported afterwards
         # With motion_fps, each shot also keeps where every ball was, frame by frame (for replays).
         self.motion_fps = motion_fps
         self.last_motion: list[dict[str, Position]] = []
@@ -64,6 +65,7 @@ class SimulatedPoolTable:
         else:
             result = self.physics.simulate(self.true_table, shot)
         self.last_result = result
+        self.first_result = self.first_result or result
         self.true_table = result.final_table
         self.shots_played += 1
 

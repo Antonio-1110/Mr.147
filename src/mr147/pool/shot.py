@@ -22,6 +22,8 @@ class ShotOutcome:
     balls_to_cushion_on_break: how many object balls reached a cushion on the break
     cue_ball_off_table:      the cue ball jumped off the table
     called_pocket:           the pocket called for the 8 (8-ball only)
+    break_points:            Chinese 8-ball break: one point per ball sent back over the head
+                             string and one per ball potted (None = not measured)
     """
 
     first_ball_hit: int | None
@@ -31,6 +33,7 @@ class ShotOutcome:
     balls_to_cushion_on_break: int = 0
     cue_ball_off_table: bool = False
     called_pocket: int | None = None
+    break_points: int | None = None
 
     @property
     def object_balls_potted(self) -> tuple[int, ...]:

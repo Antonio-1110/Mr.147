@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import ball_id
+from mr147.pool.chinese_eight_ball import ChineseEightBallGame
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.nine_ball import NineBallGame
@@ -65,6 +66,7 @@ class BreakSettings:
     # Only the versions in SIDE_RAIL_BREAKS (both rails) are judged.
     # "display": always the one break in `display` (no search, same rail every time), for a
     # display robot that should break the same way each time (see pool.break_repeat).
+    # "second_ball": CHINESE_BREAK, for the 15-ball rack (no search, judged on fresh racks).
     style: str = "grid"
     display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
 
@@ -84,6 +86,14 @@ SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 # SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
 DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
 
+# Chinese 8-ball break, from the 2026-12-23 study (break_study.py --game chinese, today's arm
+# error, 200 new racks each): (cue x, cue y, hit in ball radii off the head ball, speed m/s,
+# tip height). The cue ball must start within 16 cm of a long cushion, and an illegal break
+# (under 4 points, see chinese_eight_ball.py) loses the turn. A hit of 3.6 radii means almost
+# full on the nearer ball of the SECOND row, missing the front ball: 93% legal and 55% drop a
+# ball. The best front-ball hit was 42% legal and 27%; the 9-ball side-rail break 3% and 2%.
+CHINESE_BREAK: tuple[float, float, float, float, float] = (-1.2, 0.535, 3.6, 13.0, -0.1)
+
 
 @dataclass(frozen=True)
 class BreakPlan:
@@ -95,7 +105,7 @@ class BreakPlan:
 
 
 def _new_game(game: str):
-    return NineBallGame() if game == "nine" else EightBallGame()
+    return {"nine": NineBallGame, "eight": EightBallGame, "chinese": ChineseEightBallGame}[game]()
 
 
 def _rack(game: str) -> Callable[[random.Random, float], TableState]:
@@ -126,6 +136,9 @@ class BreakPlanner:
             y, offset, speed, height = s.display or DISPLAY_BREAK
             cue_ball = (s.cue_x, y)
             return BreakPlan(cue_ball, self._shot(cue_ball, offset, speed, height), 1.0, 1.0, 1.0)
+        if s.style == "second_ball":
+            x, y, offset, speed, height = CHINESE_BREAK
+            return self._judge((x, y), self._shot((x, y), offset, speed, height), racks)
         tried = []
         if s.style == "side_rail":
             for y, offset, speed, height in SIDE_RAIL_BREAKS:

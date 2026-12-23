@@ -33,6 +33,7 @@ from pathlib import Path
 from mr147.physics import PhysicsSimulator
 from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import BreakPlanner, BreakSettings
+from mr147.pool.chinese_eight_ball import BREAK_POINTS_NEEDED, break_points
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
@@ -43,8 +44,7 @@ from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncert
 GAMES = {
     "nine": ("9-ball", "nine", "american"),
     "eight": ("8-ball", "eight", "american"),
-    # Chinese 8-ball: the robot clears in one visit, so 8-ball rules cover it (own group, then the 8).
-    "chinese": ("Chinese 8-ball", "eight", "chinese"),
+    "chinese": ("Chinese 8-ball", "chinese", "chinese"),
 }
 
 
@@ -135,6 +135,7 @@ def main(argv: list[str] | None = None) -> None:
         name += f" on a {args.table} table"
     rack = nine_ball_rack if rules == "nine" else eight_ball_rack
     results = []
+    real_rules = 0  # Chinese 8-ball: cleared, and the break itself kept the turn
     renderer = None
     for seed in range(args.seed, args.seed + args.racks):
         settings = PlannerSettings(
@@ -185,7 +186,9 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        if args.display_break:
+        if rules == "chinese":  # one fixed break, legal under the heyball rules
+            break_settings = BreakSettings(style="second_ball")
+        elif args.display_break:
             break_settings = BreakSettings(style="display")
         elif args.side_rail_break:
             break_settings = BreakSettings(aim_for="drop", style="side_rail")
@@ -215,10 +218,13 @@ def main(argv: list[str] | None = None) -> None:
                        else f"Stopped after {report.balls_potted} balls in {report.shots} shots ({report.note})")
             print(f"replay: {timeline.write(page, summary)}")
         results.append(report)
+        points = break_points(table.first_result)
+        real_rules += report.won and report.break_result == "potted" and points >= BREAK_POINTS_NEEDED
         print(
             f"rack {seed}: {'CLEARED' if report.won else 'stopped'}  {report.balls_potted} balls in "
             f"{report.shots} shots ({report.note}, {time.time() - started:.0f}s)  "
             f"break: {report.break_result}, {report.balls_on_break} down"
+            + (f", {points} points{'' if points >= BREAK_POINTS_NEEDED else ' (illegal)'}" if rules == "chinese" else "")
             + (f"  shots: {' '.join(report.shot_list)}" if args.display_break else "")
         )
     if args.racks > 1:
@@ -229,6 +235,8 @@ def main(argv: list[str] | None = None) -> None:
         for kind in sorted(breaks):
             group = [r for r in results if r.break_result == kind]
             print(f"  after a {kind} break: {sum(r.won for r in group)} of {len(group)} cleared")
+        if rules == "chinese":
+            print(f"break and run under match rules (legal break that drops a ball, then cleared): {real_rules}")
         if args.display_break:
             ways = Counter(tuple(r.shot_list) for r in results if r.won)
             print(f"cleared in {len(ways)} different ways (shot orders); most common used {ways.most_common(1)[0][1] if ways else 0} times")

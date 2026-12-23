@@ -24,8 +24,8 @@ from multiprocessing import Pool
 
 from mr147.interfaces.cue_arm import Shot
 from mr147.pool.balls import ball_id
-from mr147.pool.layouts import nine_ball_rack
-from mr147.pool.nine_ball import NineBallGame
+from mr147.pool.chinese_eight_ball import break_points
+from mr147.pool.break_shot import _legal_targets, _new_game, _rack
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import BALL_RADIUS, FOOT_SPOT, HEAD_STRING_X, Position, distance
 from mr147.shot_planner import pot_geometry
@@ -70,18 +70,21 @@ class Trial:
     # when the robot keeps shooting after a dry break (see robot.PoolRobot keep_going_after_break).
     safe_and_shot: bool = False
     unmoved: int = 0  # object balls that stayed within 3 cm of their rack spot (pack not opened)
+    legal: bool = True  # no foul (Chinese 8-ball: the break also scored its 4 points)
+    points: int = 0  # Chinese 8-ball break points: balls back over the head string + balls potted
 
 
-def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float) -> Trial:
+def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float,
+             game_kind: str = "nine") -> Trial:
     rng = random.Random(rack_seed)
-    rack = nine_ball_rack(rng, gap)
+    rack = _rack(game_kind)(rng, gap)
     cue = (cand.cue_x + rng.gauss(0, place_error), cand.cue_y + rng.gauss(0, place_error))
     table = rack.with_ball_at("white", cue)
     shot = cand.shot()
     if arm is not None:
         shot = arm.add_to(shot, rng)
     result = physics.simulate(table, shot)
-    game = NineBallGame()
+    game = _new_game(game_kind)
     game.play(outcome_of(result))
     potted = tuple(result.potted_ball_ids)
     pockets = tuple(physics.pocket_names[i] for i in result.pockets_entered)
@@ -89,19 +92,20 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
     legal = game.last_foul is None and bool(potted) and not scratch
     has_shot = False
     if not scratch:
-        if "9" in potted and game.is_over:
+        if game.is_over:
             has_shot = True
         else:
             after = result.final_table
-            target = ball_id(min(game.on_table))
-            if target in after.positions:
-                has_shot = pot_geometry.next_pot_ease(after, [target], physics.pockets, physics.table) > 0
+            targets = [ball_id(n) for n in _legal_targets(game) if ball_id(n) in after.positions]
+            if targets:
+                has_shot = pot_geometry.next_pot_ease(after, targets, physics.pockets, physics.table) > 0
     after = result.final_table.positions
     unmoved = sum(1 for b, p in rack.positions.items()
                   if b != "white" and b in after and distance(p, after[b]) < 0.03)
     has_shot = has_shot and unmoved <= 1
     return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and "9" in potted,
-                 result.final_table.positions.get("white"), has_shot, unmoved)
+                 result.final_table.positions.get("white"), has_shot, unmoved,
+                 game.last_foul is None, break_points(result))
 
 
 _physics = None
@@ -111,10 +115,10 @@ def _work(args):
     global _physics
     if _physics is None:
         from mr147.physics import PhysicsSimulator
-        from mr147.pool.table import POOL_TABLE
-        _physics = PhysicsSimulator(POOL_TABLE)
-    cand, seeds, gap, arm, place_error = args
-    return cand, [play_one(_physics, cand, s, gap, arm, place_error) for s in seeds]
+        from mr147.pool.table import CHINESE_TABLE, POOL_TABLE
+        _physics = PhysicsSimulator(CHINESE_TABLE if args[5] == "chinese" else POOL_TABLE)
+    cand, seeds, gap, arm, place_error, game_kind = args
+    return cand, [play_one(_physics, cand, s, gap, arm, place_error, game_kind) for s in seeds]
 
 
 def summarise(cand: Candidate, trials: list[Trial]) -> dict:
@@ -135,13 +139,21 @@ def summarise(cand: Candidate, trials: list[Trial]) -> dict:
         "scratch": sum(t.scratch for t in trials) / n,
         "safe_and_shot": sum(t.safe_and_shot for t in trials) / n,
         "pack_stays": sum(t.unmoved > 1 for t in trials) / n,
+        "legal": sum(t.legal for t in trials) / n,
+        "points": sum(t.points for t in trials) / n,
         "nine": sum(t.nine_on_break for t in trials) / n,
         "pockets": dict(pockets),
         "balls": dict(balls),
     }
 
 
-def candidates(full: bool) -> list[Candidate]:
+def candidates(full: bool, game_kind: str = "nine") -> list[Candidate]:
+    if game_kind == "chinese":  # within 16 cm of a long cushion, behind the head string
+        if not full:
+            return [Candidate(HEAD_STRING_X - 0.03, y, a, 10.0, 0.0) for y in (0.48, 0.58) for a in (0.0, 0.3)]
+        return [Candidate(*c) for c in itertools.product(
+            (HEAD_STRING_X - 0.03, HEAD_STRING_X - 0.30), (0.48, 0.53, 0.59),
+            (-0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6), (9.0, 11.0, 13.0), (-0.3, 0.0, 0.25))]
     if not full:
         return [Candidate(HEAD_STRING_X - 0.03, y, a, 9.0, 0.0) for y in (0.0, 0.5) for a in (0.0, 0.3)]
     xs = (HEAD_STRING_X - 0.03, HEAD_STRING_X - 0.30)
@@ -154,6 +166,8 @@ def candidates(full: bool) -> list[Candidate]:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--game", choices=("nine", "chinese"), default="nine",
+                    help="chinese: 15-ball rack on the Chinese table, legal only with 4 break points")
     ap.add_argument("--racks", type=int, default=4)
     ap.add_argument("--gap", type=float, default=0.0005, help="metres between racked balls (0.0005 = half a mm)")
     ap.add_argument("--no-arm-error", action="store_true")
@@ -170,12 +184,12 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
-    cands = [Candidate(**c) for c in json.load(open(a.only))] if a.only else candidates(a.full)
+    cands = [Candidate(**c) for c in json.load(open(a.only))] if a.only else candidates(a.full, a.game)
     seeds = [a.seed * 100_000 + i for i in range(a.racks)]  # same racks for every candidate
     base = CueArmError(0.03, 0.02, 0.01) if a.play_arm else CueArmError()
     arm = None if a.no_arm_error else CueArmError(base.direction_deg * a.arm_scale, base.speed_fraction * a.arm_scale,
                                                   base.tip_offset * a.arm_scale)
-    jobs = [(c, seeds, a.gap, arm, a.place_error) for c in cands]
+    jobs = [(c, seeds, a.gap, arm, a.place_error, a.game) for c in cands]
     t0 = time.time()
     if a.workers > 1:
         with Pool(a.workers) as pool:
@@ -187,7 +201,7 @@ def main(argv=None):
     json.dump({"settings": vars(a), "seconds": time.time() - t0, "rows": rows}, open(a.out, "w"), indent=1)
     for r in rows[:15]:
         print(f"x={r['cue_x']:.2f} y={r['cue_y']:+.2f} aim={r['aim']:+.1f} v={r['speed']:.0f} h={r['height']:+.2f}  "
-              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  pack stays {r['pack_stays']:.0%}  scratch {r['scratch']:.0%}  {r['pockets']}")
+              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  pack stays {r['pack_stays']:.0%}  scratch {r['scratch']:.0%}  legal {r['legal']:.0%}  {r['pockets']}")
     print(f"{len(rows)} candidates x {a.racks} racks in {time.time() - t0:.0f}s")
 
 
