@@ -90,9 +90,14 @@ def _goal(game: PoolGame, combinations: bool = False, in_order: bool = False) ->
             return None
         return _goal(after, combinations, in_order)
 
+    shots_left = None
+    if isinstance(game, EightBallGame) and not game.table_is_open:  # our balls, then the 8
+        shots_left = len(game.balls_left_for(shooter)) + 1
+
     return ShotGoal(
         targets, is_success, next_targets, balls_to_clear=balls_to_clear,
         combination_onto=combination_onto if combinations and not in_order else None, next_goal=next_goal,
+        shots_left=shots_left,
     )
 
 

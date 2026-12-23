@@ -11,6 +11,7 @@ from mr147.pool.layouts import eight_ball_rack
 from mr147.pool.shot import ShotOutcome
 from mr147.pool.shot_goals import eight_ball_goal
 from mr147.pool.table import CHINESE_TABLE, HEAD_STRING_X
+from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
 from mr147.table_memory.table_state import TableState
 
 
@@ -85,3 +86,25 @@ def test_chinese_break_starts_where_the_rules_allow_and_is_usually_legal():
         rack = eight_ball_rack(random.Random(seed)).with_ball_at("white", plan.cue_ball)
         legal += break_points(planner.physics.simulate(rack, plan.shot)) >= 4
     assert legal >= 8  # 93% in the study
+
+
+def test_perfect_arm_plays_the_last_shots_out_so_the_eight_is_not_left_blocked():
+    """Rack 305: 5, 4, then the 8 with a stripe beside it. Looking two ahead (5 then 4) was
+    fine at 96%, but the shot it picked on the 4 left no pot on the 8."""
+    table = TableState({
+        "white": (-0.8001, 0.3802), "4": (-1.2418, 0.5778), "5": (1.1776, -0.5831), "8": (1.2405, 0.1678),
+        "9": (-1.042, 0.3116), "10": (1.1972, -0.0422), "11": (-0.2404, -0.0319), "12": (-0.7061, -0.0185),
+        "13": (-1.215, -0.5904), "14": (-1.2264, -0.017), "15": (-0.2287, 0.5887)})
+    game = ChineseEightBallGame(on_table={int(b) for b in table.positions if b != "white"}, is_break=False,
+                                groups={0: Group.SOLIDS, 1: Group.STRIPES})
+    physics = PhysicsSimulator(CHINESE_TABLE)
+    uncertainty = Uncertainty(cue_arm=CueArmError(0.03, 0.02, 0.01), camera_error_m=0.0005)
+    planner = ShotPlanner(physics, PlannerSettings(uncertainty=uncertainty, random_seed=305, trust_simulation=True))
+    goal = eight_ball_goal(game)
+    assert goal.shots_left == 3
+    for _ in range(3):
+        plan = planner.plan_for(table, goal)
+        assert plan is not None
+        result = physics.simulate(table, plan.shot)
+        table, goal = result.final_table, goal.next_goal(result, result.final_table)
+    assert goal is None and "8" not in table.positions
