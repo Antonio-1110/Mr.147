@@ -43,8 +43,9 @@ def _legal_first_balls(game: PoolGame) -> frozenset[int]:
     return game.legal_first_balls()
 
 
-def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
+def _goal(game: PoolGame, combinations: bool = False, in_order: bool = False) -> ShotGoal:
     shooter = game.shooter
+    ball_on = game.ball_on() if isinstance(game, NineBallGame) else None
 
     def game_after(result: ShotResult, pocket: int | None) -> PoolGame:
         after = copy.deepcopy(game)
@@ -52,6 +53,10 @@ def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
         return after
 
     def is_success(result: ShotResult, pocket: int) -> bool:
+        if in_order and ball_on is not None:
+            # Every ball in order: only the ball on may drop (no 9 off a combination, no extra balls).
+            if [number_of(b) for b in result.potted_ball_ids if b != "white"] != [ball_on]:
+                return False
         after = game_after(result, pocket)
         if after.last_foul is not None:
             return False
@@ -76,11 +81,11 @@ def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
         after = game_after(result, None)
         if after.is_over or after.shooter != shooter:
             return None
-        return _goal(after, combinations)
+        return _goal(after, combinations, in_order)
 
     return ShotGoal(
         targets, is_success, next_targets, balls_to_clear=balls_to_clear,
-        combination_onto=combination_onto if combinations else None, next_goal=next_goal,
+        combination_onto=combination_onto if combinations and not in_order else None, next_goal=next_goal,
     )
 
 
@@ -89,6 +94,10 @@ def eight_ball_goal(game: EightBallGame) -> ShotGoal:
     return _goal(game)
 
 
-def nine_ball_goal(game: NineBallGame, combinations: bool = True) -> ShotGoal:
-    """Pot the lowest ball, or any ball off it (a combination; the 9 wins), and keep the table."""
-    return _goal(game, combinations)
+def nine_ball_goal(game: NineBallGame, combinations: bool = True, in_order: bool = False) -> ShotGoal:
+    """Pot the lowest ball, or any ball off it (a combination; the 9 wins), and keep the table.
+
+    in_order: run every ball in order instead: each shot must pot the lowest ball and nothing
+    else, so the 9 only drops last (no combinations, no early 9).
+    """
+    return _goal(game, combinations, in_order)
