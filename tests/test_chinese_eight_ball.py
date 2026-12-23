@@ -108,3 +108,19 @@ def test_perfect_arm_plays_the_last_shots_out_so_the_eight_is_not_left_blocked()
         result = physics.simulate(table, plan.shot)
         table, goal = result.final_table, goal.next_goal(result, result.final_table)
     assert goal is None and "8" not in table.positions
+
+
+def test_planner_keeps_to_a_finish_it_has_played_out():
+    table = TableState({"white": (-0.3, 0.1), "1": (0.4, 0.2), "2": (-0.6, -0.3), "8": (0.7, -0.3), "9": (0.0, 0.45)})
+    game = ChineseEightBallGame(on_table={1, 2, 8, 9}, is_break=False, groups={0: Group.SOLIDS, 1: Group.STRIPES})
+    physics = PhysicsSimulator(CHINESE_TABLE)
+    planner = ShotPlanner(physics, PlannerSettings(
+        uncertainty=Uncertainty(cue_arm=CueArmError(0.03, 0.02, 0.01), camera_error_m=0.0005), trust_simulation=True))
+    goal = eight_ball_goal(game)
+    first = planner.plan_for(table, goal)
+    assert planner.leads_to_finish(table, first)
+    result = physics.simulate(table, first.shot)
+    after = result.final_table
+    assert planner.plan_for(after, goal.next_goal(result, after)) is planner._known_plan(after)
+    moved = after.with_ball_at("8", (0.6, -0.3))  # not the table it expected: plan afresh
+    assert planner._known_plan(moved) is None

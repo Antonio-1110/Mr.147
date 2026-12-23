@@ -46,10 +46,18 @@ class ShotResult:
     # They are counted as potted (in the nearest pocket) and also listed here, so the
     # planner can refuse shots that only "work" through the glitch.
     escaped_ball_ids: tuple[str, ...] = ()
+    # The simulation was stopped at MAX_EVENTS (a ball rattling for ever between two jaws):
+    # every ball froze where it was at that moment, so the end positions can't be relied on.
+    cut_short: bool = False
     # The smallest x each object ball that moved reached (x runs from the head end, negative,
     # to the foot end), read at its events. Chinese 8-ball counts the balls a break
     # sends back over the head string.
     lowest_x: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def unreliable(self) -> bool:
+        """A simulator glitch shaped this result: the planner must not choose the shot."""
+        return self.cut_short or bool(self.escaped_ball_ids)
 
 
 def _involves_ball(event, ball_id: str) -> bool:
@@ -68,7 +76,7 @@ def to_pooltool_direction(direction_deg: float) -> float:
     return (90.0 - direction_deg) % 360
 
 
-MAX_EVENTS = 5000  # per shot; see PhysicsSimulator._run
+MAX_EVENTS = 1000  # per shot; see PhysicsSimulator._run
 
 
 class PhysicsSimulator:
@@ -202,8 +210,9 @@ class PhysicsSimulator:
         )
         system = pt.System(cue=cue, table=self.pooltool_table, balls=balls)
         # A ball can get trapped bouncing between two rounded jaws (tight Chinese 8-ball
-        # pockets, seen at 80 mm corners), and pooltool then never finishes. A break is
-        # about 100 events, so stop there and leave the trapped ball in the jaws.
+        # pockets), and pooltool then never finishes. The longest of 300 hard 15-ball breaks
+        # took 223 events, so stop at MAX_EVENTS, leave the trapped ball in the jaws and
+        # mark the result `cut_short`.
         pt.simulate(system, inplace=True, max_events=MAX_EVENTS)
         return system
 
@@ -277,6 +286,7 @@ class PhysicsSimulator:
             cue_ball_hits=tuple(cue_ball_hits),
             first_ball_path=tuple(first_ball_path),
             escaped_ball_ids=tuple(escaped),
+            cut_short=len(system.events) > MAX_EVENTS,
             lowest_x=lowest_x,
         )
 

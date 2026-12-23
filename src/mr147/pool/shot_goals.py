@@ -13,7 +13,7 @@ It doesn't plan safeties: the robot is meant to clear the rack in one visit.
 import copy
 
 from mr147.physics import ShotResult
-from mr147.pool.balls import EIGHT_BALL, ball_id, number_of
+from mr147.pool.balls import EIGHT_BALL, Group, ball_id, number_of
 from mr147.pool.chinese_eight_ball import break_points
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
@@ -105,6 +105,17 @@ def eight_ball_goal(game: EightBallGame, combinations: bool = True) -> ShotGoal:
     """Pot one of your own balls (or the 8 into the pocket we aim at) and keep the table.
     A combination is one of your balls potted off another of yours."""
     return _goal(game, combinations)
+
+
+def eight_ball_goals_by_group(game: EightBallGame, combinations: bool = True) -> list[ShotGoal]:
+    """Open table: one goal for taking solids and one for taking stripes (groups with balls left)."""
+    goals = []
+    for group in Group:
+        if group.balls & game.on_table:
+            taken = copy.deepcopy(game)
+            taken.groups = {game.shooter: group, 1 - game.shooter: group.other}
+            goals.append(_goal(taken, combinations))
+    return goals
 
 
 def nine_ball_goal(game: NineBallGame, combinations: bool = True, in_order: bool = False) -> ShotGoal:
