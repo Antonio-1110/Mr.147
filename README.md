@@ -232,6 +232,18 @@ The table sizes live only in `pool/table.py`; the simulator and the training pic
 both read them. To try a measured table: `pool.play --game chinese --pockets 84,88`
 (corner, middle, in mm, measured between the jaw noses).
 
+**Chinese 8-ball (heyball).** `--game chinese` plays the WPA/IHPA heyball rules
+(`pool/chinese_eight_ball.py`): the ball hit first decides the group, the 8 needs no
+call, and the break starts within 16 cm of a long cushion and must score 4 points (a
+point per ball sent back over the head string, a point per ball potted). The robot's
+break hits the second-row ball nearly full at 13 m/s: with today's arm error 93% are
+legal and about half drop a ball (`pool.break_study --game chinese`).
+
+    uv run python -m mr147.pool.play --game chinese --seed 400 --racks 10 --perfect-hardware --keep-going-after-break
+
+`--keep-going-after-break` plays on after a dry or illegal break, to measure the run-out;
+the last line of the summary counts the racks that also hold up under match rules.
+
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works
 out where the balls are, the planner picks the shot, the simulated arm plays it

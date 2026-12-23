@@ -4,6 +4,7 @@
     table.py        9-foot table size, pockets, head string, foot spot
     shot.py         ShotOutcome: what happened on a shot, as the rules need it
     eight_ball.py   8-ball rules: groups, fouls, ball in hand, win or lose on the 8
+    chinese_eight_ball.py  Chinese 8-ball (heyball) rules: what differs from 8-ball
     nine_ball.py    9-ball rules: lowest ball first, three fouls, win on the 9
     shot_goals.py   tells the shot planner what a good pool shot is (uses the rules above)
     layouts.py      9-ball and 8-ball racks (slightly imperfect), random practice tables
