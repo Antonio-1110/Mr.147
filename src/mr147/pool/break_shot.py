@@ -25,10 +25,11 @@ from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import ball_id
 from mr147.pool.eight_ball import EightBallGame
-from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
+from mr147.pool.layouts import eight_ball_rack, nine_ball_rack, ten_ball_rack
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import FOOT_SPOT, HEAD_STRING_X, Position, distance
+from mr147.pool.ten_ball import TenBallGame
 from mr147.shot_planner import pot_geometry
 from mr147.shot_planner.uncertainty import CueArmError
 from mr147.table_memory.table_state import TableState
@@ -63,6 +64,7 @@ class BreakSettings:
     # "side_rail": the side-rail break good players use to drop the wing ball: cue ball a
     # few centimetres off a long rail, an almost full hit on the 1, hard, a touch of follow.
     # Only the versions in SIDE_RAIL_BREAKS (both rails) are judged.
+    # "ten_ball": the best 10-ball breaks from the study (TEN_BALL_BREAKS).
     style: str = "grid"
 
 
@@ -76,6 +78,17 @@ SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
     (0.59, -0.1, 11.0, 0.2),  # drops a little less (85%), more often leaves a shot (62% vs 33%)
 )
 
+# 10-ball breaks, same columns, from the 2026-12-23 break study (break_study.py --game ten,
+# today's arm error, 0.5 mm racks). Head-on from the middle, softer than in 9-ball, sends the
+# two back corner balls to the foot corners: dropped a ball on 74-80% of three sets of 200-300
+# new racks (98% with a perfect arm), and the cue ball stays up. The side-rail break doesn't
+# work on a triangle. Looser racks: 70% with 1 mm between balls, 60% at 2 mm.
+TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.0, 0.0, 7.0, 0.1),
+    (0.0, 0.0, 7.5, 0.1),
+)
+KNOWN_BREAKS = {"side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
+
 
 @dataclass(frozen=True)
 class BreakPlan:
@@ -86,12 +99,20 @@ class BreakPlan:
     score: float  # keeps_table * leaves_a_shot ("safe": share up with a shot, + 0.1 x share that dropped a ball)
 
 
+# game -> (its rules at the start of a rack, its rack)
+GAMES: dict[str, tuple[Callable, Callable[[random.Random, float], TableState]]] = {
+    "nine": (NineBallGame, nine_ball_rack),
+    "ten": (TenBallGame, ten_ball_rack),
+    "eight": (EightBallGame, eight_ball_rack),
+}
+
+
 def _new_game(game: str):
-    return NineBallGame() if game == "nine" else EightBallGame()
+    return GAMES[game][0]()
 
 
 def _rack(game: str) -> Callable[[random.Random, float], TableState]:
-    return (lambda rng, gap: nine_ball_rack(rng, gap)) if game == "nine" else (lambda rng, gap: eight_ball_rack(rng, gap))
+    return GAMES[game][1]
 
 
 def _legal_targets(game_state) -> frozenset[int]:
@@ -115,9 +136,9 @@ class BreakPlanner:
         racks = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.racks)]
 
         tried = []
-        if s.style == "side_rail":
-            for y, offset, speed, height in SIDE_RAIL_BREAKS:
-                for side in (1, -1):  # mirror onto the other rail: aim mirrors too
+        if s.style in KNOWN_BREAKS:
+            for y, offset, speed, height in KNOWN_BREAKS[s.style]:
+                for side in (1, -1) if y or offset else (1,):  # mirror onto the other rail: aim mirrors too
                     cue_ball = (s.cue_x, side * y)
                     tried.append(self._judge(cue_ball, self._shot(cue_ball, side * offset, speed, height), racks))
         else:

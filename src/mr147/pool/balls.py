@@ -13,6 +13,7 @@ from enum import Enum
 CUE_BALL = 0
 EIGHT_BALL = 8
 NINE_BALL = 9
+TEN_BALL = 10
 ALL_OBJECT_BALLS = frozenset(range(1, 16))
 
 COLOUR_NAMES = {

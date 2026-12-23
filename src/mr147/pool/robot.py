@@ -5,13 +5,13 @@ soon as a shot misses or fouls.
 
     BreakPlanner   (break_shot)     where to put the cue ball and how to break
     TableMemory    (table_memory)   whether to believe vision, what has been potted
-    NineBallGame / EightBallGame    which ball may be hit, who has won
+    NineBallGame / TenBallGame / EightBallGame    which ball may be hit, who has won
     ShotPlanner    (shot_planner)   the shot, with the game's own ShotGoal
     place_and_plan (ball_in_hand)   where to put the cue ball when we have ball in hand
 
 The camera can't see which ball the cue ball hit first or whether a ball touched
 a cushion, so the rules are told what the plan intended for those (the ball we
-aimed at, and for the 8 the pocket we aimed at). What went down is what vision saw.
+aimed at, and for the 8 and in 10-ball the pocket we aimed at). What went down is what vision saw.
 """
 
 import logging
@@ -24,14 +24,14 @@ from mr147.interfaces.cue_arm import CueArm
 from mr147.interfaces.vision import DetectionFrame, ViewRequest, VisionSystem
 from mr147.pool.ball_in_hand import place_and_plan
 from mr147.pool.balls import CUE_BALL, EIGHT_BALL, ball_id, describe, number_of
-from mr147.pool.break_shot import BreakPlanner
-from mr147.pool.eight_ball import EightBallGame
+from mr147.pool.break_shot import GAMES, BreakPlanner
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
-from mr147.pool.shot_goals import eight_ball_goal, nine_ball_goal
+from mr147.pool.shot_goals import eight_ball_goal, nine_ball_goal, ten_ball_goal
 from mr147.pool.table import HEAD_SPOT, Position, respot_position
+from mr147.pool.ten_ball import TenBallGame
 from mr147.shot_planner import ShotPlanner
-from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, FrameCheck, TableMemory
+from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, TEN_BALL_BALLS, FrameCheck, TableMemory
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class PlacesBalls(Protocol):
 class RunReport:
     balls_potted: int
     shots: int
-    won: bool  # potted the 9 / the 8 legally
+    won: bool  # potted the 9 / the 10 / the 8 legally
     note: str
     break_result: str = ""  # "potted", "dry" (nothing dropped) or "scratch"
     balls_on_break: int = 0
@@ -59,7 +59,7 @@ class PoolRobot:
         cue_arm: CueArm,
         hand: PlacesBalls,
         planner: ShotPlanner,
-        game: str = "nine",  # "nine" or "eight"
+        game: str = "nine",  # "nine", "ten" or "eight"
         break_planner: BreakPlanner | None = None,
         better_views_before_giving_up: int = 3,
         line_up: bool = False,
@@ -88,11 +88,11 @@ class PoolRobot:
         # this much better odds of potting the ball on and then the ball after (the planner's
         # quick two-ahead estimate, for both). None: only push out when there is no pot at all.
         self.push_out_if_better_by = push_out_if_better_by
-        # 9-ball: run every ball in order (only the ball on may drop; the 9 last).
+        # 9-ball and 10-ball: run every ball in order (only the ball on may drop; the 9 or 10 last).
         self.in_order = in_order
         self._hand_in_kitchen = False
-        self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
-        self.game = NineBallGame() if game == "nine" else EightBallGame()
+        self.memory = TableMemory(balls={"nine": NINE_BALL_BALLS, "ten": TEN_BALL_BALLS}.get(game, POOL_BALLS))
+        self.game = GAMES[game][0]()
         self.balls_potted = 0
         self.shots = 0
 
@@ -136,6 +136,8 @@ class PoolRobot:
     # ---- one shot ----------------------------------------------------------------------
 
     def _goal(self):
+        if isinstance(self.game, TenBallGame):
+            return ten_ball_goal(self.game, in_order=self.in_order)
         if isinstance(self.game, NineBallGame):
             return nine_ball_goal(self.game, in_order=self.in_order)
         return eight_ball_goal(self.game)
@@ -240,17 +242,19 @@ class PoolRobot:
         object_balls = [b for b in potted if b != CUE_BALL]
         if cue_ball_gone:
             potted.append(CUE_BALL)
+        called = None if meant_to_pot is None else number_of(meant_to_pot)
 
         outcome = ShotOutcome(
             first_ball_hit=first_ball_hit if not is_break else min(self.game.on_table),
             potted=tuple(potted),
-            pockets={EIGHT_BALL: aimed_pocket} if EIGHT_BALL in potted and aimed_pocket is not None else {},
+            pockets={b: aimed_pocket for b in (EIGHT_BALL, called) if b in potted and aimed_pocket is not None},
             cushion_after_contact=True,  # can't be seen; a planned pot always reaches a cushion or a pocket
             balls_to_cushion_on_break=4 if is_break else 0,
             called_pocket=aimed_pocket,
+            called_ball=called,
         )
         self.game.play(outcome)
-        for ball in self.game.respot:  # the 8 on the break: no referee, so the robot puts it back
+        for ball in self.game.respot:  # the 8 on the break, or an early 10: no referee, so the robot puts it back
             spot = respot_position([p for b, p in self.memory.table.positions.items()])
             self.hand.place_ball(ball_id(ball), spot)
             self._look(first=False)  # memory sees it come back (not counted as a pot)

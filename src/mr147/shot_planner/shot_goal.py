@@ -5,6 +5,7 @@ Each game builds its own from its rules:
     mr147.snooker.shot_goal.snooker_goal(...)        pot the ball on (the 147 sequence)
     mr147.pool.shot_goals.eight_ball_goal(game)      8-ball
     mr147.pool.shot_goals.nine_ball_goal(game)       9-ball
+    mr147.pool.shot_goals.ten_ball_goal(game)        10-ball
 """
 
 from collections.abc import Callable, Iterable
@@ -35,6 +36,7 @@ class ShotGoal:
                   planner can look two balls ahead (where must the cue ball stop on the
                   next shot?). None from the call = no next shot (the game is won).
                   None as the field = the game can't say; the planner looks one ball ahead.
+    called_shots: the ball we mean to pot must drop in the pocket we aim it at (10-ball).
     """
 
     targets: frozenset[str]
@@ -44,3 +46,8 @@ class ShotGoal:
     balls_to_clear: Callable[[TableState], Iterable[str]] | None = None
     combination_onto: Callable[[TableState], Iterable[str]] | None = None
     next_goal: "Callable[[ShotResult, TableState], ShotGoal | None] | None" = None
+    called_shots: bool = False
+
+    def as_called(self, result: ShotResult, ball: str, pocket: int) -> bool:
+        """False if this game calls its shots and `ball` did not drop in `pocket`."""
+        return not self.called_shots or (ball, pocket) in zip(result.potted_ball_ids, result.pockets_entered)
