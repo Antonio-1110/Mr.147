@@ -24,8 +24,7 @@ from multiprocessing import Pool
 
 from mr147.interfaces.cue_arm import Shot
 from mr147.pool.balls import ball_id
-from mr147.pool.layouts import nine_ball_rack
-from mr147.pool.nine_ball import NineBallGame
+from mr147.pool.break_shot import GAMES
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import BALL_RADIUS, FOOT_SPOT, HEAD_STRING_X, Position, distance
 from mr147.shot_planner import pot_geometry
@@ -64,7 +63,7 @@ class Trial:
     potted: tuple[str, ...]
     pockets: tuple[str, ...]
     leaves_shot: bool  # legal pot and the next ball can be potted from where the cue ball stopped
-    nine_on_break: bool
+    nine_on_break: bool  # the 9 dropped on the break and won (never in 10-ball)
     cue_end: Position | None
     # No scratch and a pot for the next shot, whether or not anything dropped. What matters
     # when the robot keeps shooting after a dry break (see robot.PoolRobot keep_going_after_break).
@@ -72,16 +71,18 @@ class Trial:
     unmoved: int = 0  # object balls that stayed within 3 cm of their rack spot (pack not opened)
 
 
-def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float) -> Trial:
+def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float,
+             game_kind: str = "nine") -> Trial:
     rng = random.Random(rack_seed)
-    rack = nine_ball_rack(rng, gap)
+    new_game, make_rack = GAMES[game_kind]
+    rack = make_rack(rng, gap)
     cue = (cand.cue_x + rng.gauss(0, place_error), cand.cue_y + rng.gauss(0, place_error))
     table = rack.with_ball_at("white", cue)
     shot = cand.shot()
     if arm is not None:
         shot = arm.add_to(shot, rng)
     result = physics.simulate(table, shot)
-    game = NineBallGame()
+    game = new_game()
     game.play(outcome_of(result))
     potted = tuple(result.potted_ball_ids)
     pockets = tuple(physics.pocket_names[i] for i in result.pockets_entered)
@@ -89,7 +90,7 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
     legal = game.last_foul is None and bool(potted) and not scratch
     has_shot = False
     if not scratch:
-        if "9" in potted and game.is_over:
+        if game.is_over:
             has_shot = True
         else:
             after = result.final_table
@@ -100,7 +101,7 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
     unmoved = sum(1 for b, p in rack.positions.items()
                   if b != "white" and b in after and distance(p, after[b]) < 0.03)
     has_shot = has_shot and unmoved <= 1
-    return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and "9" in potted,
+    return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and game.is_over,
                  result.final_table.positions.get("white"), has_shot, unmoved)
 
 
@@ -113,8 +114,8 @@ def _work(args):
         from mr147.physics import PhysicsSimulator
         from mr147.pool.table import POOL_TABLE
         _physics = PhysicsSimulator(POOL_TABLE)
-    cand, seeds, gap, arm, place_error = args
-    return cand, [play_one(_physics, cand, s, gap, arm, place_error) for s in seeds]
+    cand, seeds, gap, arm, place_error, game_kind = args
+    return cand, [play_one(_physics, cand, s, gap, arm, place_error, game_kind) for s in seeds]
 
 
 def summarise(cand: Candidate, trials: list[Trial]) -> dict:
@@ -154,6 +155,7 @@ def candidates(full: bool) -> list[Candidate]:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--game", choices=("nine", "ten"), default="nine")
     ap.add_argument("--racks", type=int, default=4)
     ap.add_argument("--gap", type=float, default=0.0005, help="metres between racked balls (0.0005 = half a mm)")
     ap.add_argument("--no-arm-error", action="store_true")
@@ -175,7 +177,7 @@ def main(argv=None):
     base = CueArmError(0.03, 0.02, 0.01) if a.play_arm else CueArmError()
     arm = None if a.no_arm_error else CueArmError(base.direction_deg * a.arm_scale, base.speed_fraction * a.arm_scale,
                                                   base.tip_offset * a.arm_scale)
-    jobs = [(c, seeds, a.gap, arm, a.place_error) for c in cands]
+    jobs = [(c, seeds, a.gap, arm, a.place_error, a.game) for c in cands]
     t0 = time.time()
     if a.workers > 1:
         with Pool(a.workers) as pool:
