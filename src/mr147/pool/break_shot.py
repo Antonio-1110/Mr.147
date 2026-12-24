@@ -69,35 +69,44 @@ class BreakSettings:
     # display robot that should break the same way each time (see pool.break_repeat).
     # "chinese": CHINESE_BREAK, or CHINESE_TEMPLATE_BREAK when rack_gap says the balls touch
     # (no search, judged on fresh racks).
-    # "ten_ball": the best 10-ball breaks from the study (TEN_BALL_BREAKS).
+    # "nine_ball", "ten_ball": the best breaks from the study (NINE_BALL_BREAKS, TEN_BALL_BREAKS).
     style: str = "grid"
     display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
 
 
-# Side-rail breaks, from the 2026-12-11 break study (break_study.py, today's arm error,
-# racks with 0.5 mm between balls): (cue ball distance from the table's centre line in
-# metres, hit on the 1 in ball radii toward that rail, speed m/s, tip height).
-# Dropped a ball on 90% of 500 new racks (centre break today: 69%), but only on tight
-# racks: 91% with balls 0.1 mm apart, 70% at 1 mm, about 55% at 2 mm.
-SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.57, 0.1, 10.0, 0.2),  # drops a ball most often (90%), but the cue ball often ends with no shot
-    (0.59, -0.1, 11.0, 0.2),  # drops a little less (85%), more often leaves a shot (62% vs 33%)
+# Breaks as (cue ball distance from the table's centre line in metres, hit on the head ball in
+# ball radii toward that rail, speed m/s, tip height). Shares are from the 2026-12-24 study:
+# rack balls pushing at once (physics/rack_contact.py), today's arm error, 0.5 mm racks that the
+# breaks were not chosen on. Numbers before that date came from a rack model that dropped too many.
+
+# 9-ball: straight at the 1 from the middle, hard. Drops a ball without a scratch on 64% of 600
+# racks and leaves a shot on 69%; 64% too with balls 0.1 mm or 1 mm apart.
+NINE_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.0, 0.0, 11.0, 0.05),
+    (0.0, 0.0, 10.0, 0.05),  # 66% of 300 racks
 )
 
-# 10-ball breaks, same columns, from the 2026-12-23 break study (break_study.py --game ten,
-# today's arm error, 0.5 mm racks). Head-on from the middle, softer than in 9-ball, sends the
-# two back corner balls to the foot corners: dropped a ball on 74-80% of three sets of 200-300
-# new racks (98% with a perfect arm), and the cue ball stays up. The side-rail break doesn't
-# work on a triangle. Looser racks: 70% with 1 mm between balls, 60% at 2 mm.
-TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.0, 0.0, 7.0, 0.1),
-    (0.0, 0.0, 7.5, 0.1),
+# 9-ball from beside a long rail, to drop the wing ball. Behind the centre break on hand racks
+# (50%); about level with it on template racks with 0.1 mm gaps (62%).
+SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.57, 0.1, 10.0, 0.2),
+    (0.59, -0.1, 11.0, 0.2),
 )
-KNOWN_BREAKS = {"side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
+
+# 10-ball: full on the 1 from beside a long rail, hard. Drops a ball on 73% of 600 racks; 62% at
+# 0.1 mm, 54% at 1 mm. The soft head-on break used before (7 m/s) really drops one on 41%.
+TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.59, 0.0, 12.0, 0.05),
+    (0.4, -0.1, 12.0, 0.05),  # 71%
+)
+KNOWN_BREAKS = {"nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
 
 # The most repeatable break found by pool.break_repeat (2026-12-12): side-rail spot, as
 # SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
+# That search used the old rack model. With the rack balls pushing at once (2026-12-24, 200
+# racks) it repeats far worse: today's arm drops a ball on 47% and balls stop about 45 cm from
+# their usual spots (was 81% and 10 cm). It needs a new search.
 DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
 
 # Chinese 8-ball breaks, from the 2026-12-24 study (today's arm error, rack balls pushing at

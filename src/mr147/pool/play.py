@@ -102,8 +102,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="9-ball and 10-ball: run every ball in order (only the ball on may drop, so no early 9 off a "
                              "combination; the break itself is not limited)")
     parser.add_argument("--side-rail-break", action="store_true",
-                        help="break from beside a long rail to drop the wing ball (drops a ball about 90%% of "
-                             "the time on tight racks)")
+                        help="break from beside a long rail to drop the wing ball (drops a ball about half "
+                             "the time on a hand rack; the default centre break about 64%%)")
     parser.add_argument("--display-break", action="store_true",
                         help="display mode: the rack is set up in the same order every time and the robot plays "
                              "the same break (break_shot.DISPLAY_BREAK) with no search; prints whether racks were "
@@ -197,8 +197,8 @@ def main(argv: list[str] | None = None) -> None:
             break_settings = BreakSettings(style="display")
         elif args.side_rail_break:
             break_settings = BreakSettings(aim_for="drop", style="side_rail")
-        elif rules == "ten" and not args.safe_break:
-            break_settings = BreakSettings(style="ten_ball")
+        elif rules in ("nine", "ten") and not args.safe_break:
+            break_settings = BreakSettings(style=f"{rules}_ball", rack_gap=args.rack_gap)
         else:
             break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),

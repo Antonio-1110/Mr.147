@@ -6,7 +6,7 @@ import pytest
 
 from mr147.physics import PhysicsSimulator, ShotResult
 from mr147.pool import ShotOutcome, TenBallGame
-from mr147.pool.break_shot import BreakPlanner, BreakSettings
+from mr147.pool.break_shot import TEN_BALL_BREAKS, BreakPlanner, BreakSettings
 from mr147.pool.layouts import ten_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.shot_goals import ten_ball_goal
@@ -181,6 +181,6 @@ def test_robot_puts_the_10_back_after_the_break_and_clears_with_it_last():
 
 def test_the_10_ball_break_drops_a_ball_on_most_tight_racks():
     physics = PhysicsSimulator(POOL_TABLE)
-    plan = BreakPlanner(physics, "ten", BreakSettings(style="ten_ball", racks=6, confirm_racks=8)).plan(random.Random(0))
-    assert plan.cue_ball[1] == 0.0
-    assert plan.keeps_table >= 0.75  # 98% in the big study with a perfect arm
+    plan = BreakPlanner(physics, "ten", BreakSettings(style="ten_ball", racks=6, confirm_racks=16)).plan(random.Random(0))
+    assert abs(plan.cue_ball[1]) in {b[0] for b in TEN_BALL_BREAKS}
+    assert plan.keeps_table >= 0.5  # 81% in the study with a perfect arm

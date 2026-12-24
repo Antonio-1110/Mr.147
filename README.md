@@ -241,8 +241,8 @@ breaks full on the front ball at 13 m/s: with today's arm error 98% are legal an
 half drop a ball. With every ball touching (`--rack-gap 0.00003`) it plays another
 break that drops one 61% of the time. On this table the rack takes the break with all
 its balls pushing on each other at once (`physics/rack_contact.py`), which matches
-professional 8-ball break numbers; the other games still use pooltool's one pair at a
-time (`GameTable.rack_contact`).
+professional 8-ball break numbers. 9-ball and 10-ball use it too; snooker still uses
+pooltool's one pair at a time (`GameTable.rack_contact`).
 
     uv run python -m mr147.pool.play --game chinese --seed 400 --racks 10 --perfect-hardware --keep-going-after-break
 
@@ -251,9 +251,10 @@ the last line of the summary counts the racks that also hold up under match rule
 
 **10-ball** is lowest ball first like 9-ball, with two differences: after the break every shot
 is called (that ball, that pocket), and the 10 only wins as the last ball. Dropped earlier,
-even on the break, it goes back on the foot spot. The robot breaks head-on from the middle at
-7 m/s (`TEN_BALL_BREAKS` in `pool/break_shot.py`); measure other breaks with
-`python -m mr147.pool.break_study --game ten`.
+even on the break, it goes back on the foot spot. The robot breaks full on the 1 from beside
+a long rail at 12 m/s and drops a ball on about 73% of racks with today's arm error; its 9-ball
+break, from the middle at 11 m/s, on about 64% (`TEN_BALL_BREAKS`, `NINE_BALL_BREAKS` in
+`pool/break_shot.py`). Measure other breaks with `python -m mr147.pool.break_study --game ten`.
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works

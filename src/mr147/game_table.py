@@ -24,8 +24,8 @@ class GameTable:
     middle_pocket_opening: float
     simulator_style: str  # "snooker" or "pool": which table and ball model the simulator uses
     jaws: str = "angled"  # pocket jaws: "angled" (American pool, straight cut facings) or "rounded" (snooker style)
-    # How a tight rack takes the break: "one_by_one" (pooltool's own way, what the 9-ball, 10-ball
-    # and snooker breaks were tuned on) or "together" (physics/rack_contact.py: closer to real breaks).
+    # How a tight rack takes the break: "together" (physics/rack_contact.py: closer to real breaks;
+    # both pool tables) or "one_by_one" (pooltool's own way, what the snooker breaks were tuned on).
     rack_contact: str = "one_by_one"
     cue_ball: str = "white"  # the cue ball's id in a TableState
 
