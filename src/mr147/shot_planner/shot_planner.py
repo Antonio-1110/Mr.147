@@ -552,6 +552,8 @@ class ShotPlanner:
                     if result.unreliable or not goal.is_success(result, pot.pocket) \
                             or pot.potted_ball not in result.potted_ball_ids:
                         continue
+                    if not goal.as_called(result, pot.potted_ball, pot.pocket):
+                        continue
                     after = goal.respot(result.final_table, result)
                     then = self._next_position(after, goal.next_targets(result, after))
                     best = max(best, chance * then)
@@ -788,6 +790,8 @@ class ShotPlanner:
             return None
         if pot.potted_ball not in result.potted_ball_ids:
             return None  # a fluke on another ball: legal, but not the shot we are planning
+        if not goal.as_called(result, pot.potted_ball, pot.pocket):
+            return None
 
         table_after = goal.respot(result.final_table, result)
         next_targets = goal.next_targets(result, table_after)
@@ -863,6 +867,8 @@ class ShotPlanner:
             shot_as_played = s.uncertainty.cue_arm.add_to(candidate.shot, rng)
             result = self.physics.simulate(table_as_seen, shot_as_played)
             if not goal.is_success(result, candidate.pot.pocket):
+                continue
+            if not goal.as_called(result, candidate.pot.potted_ball, candidate.pot.pocket):
                 continue
             went_in += 1
             table_after = goal.respot(result.final_table, result)

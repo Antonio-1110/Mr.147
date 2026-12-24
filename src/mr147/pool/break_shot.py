@@ -26,10 +26,11 @@ from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import ball_id
 from mr147.pool.chinese_eight_ball import ChineseEightBallGame
 from mr147.pool.eight_ball import EightBallGame
-from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
+from mr147.pool.layouts import eight_ball_rack, nine_ball_rack, ten_ball_rack
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import FOOT_SPOT, HEAD_STRING_X, Position, distance
+from mr147.pool.ten_ball import TenBallGame
 from mr147.shot_planner import pot_geometry
 from mr147.shot_planner.uncertainty import CueArmError
 from mr147.table_memory.table_state import TableState
@@ -68,23 +69,44 @@ class BreakSettings:
     # display robot that should break the same way each time (see pool.break_repeat).
     # "chinese": CHINESE_BREAK, or CHINESE_TEMPLATE_BREAK when rack_gap says the balls touch
     # (no search, judged on fresh racks).
+    # "nine_ball", "ten_ball": the best breaks from the study (NINE_BALL_BREAKS, TEN_BALL_BREAKS).
     style: str = "grid"
     display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
 
 
-# Side-rail breaks, from the 2026-12-11 break study (break_study.py, today's arm error,
-# racks with 0.5 mm between balls): (cue ball distance from the table's centre line in
-# metres, hit on the 1 in ball radii toward that rail, speed m/s, tip height).
-# Dropped a ball on 90% of 500 new racks (centre break today: 69%), but only on tight
-# racks: 91% with balls 0.1 mm apart, 70% at 1 mm, about 55% at 2 mm.
-SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.57, 0.1, 10.0, 0.2),  # drops a ball most often (90%), but the cue ball often ends with no shot
-    (0.59, -0.1, 11.0, 0.2),  # drops a little less (85%), more often leaves a shot (62% vs 33%)
+# Breaks as (cue ball distance from the table's centre line in metres, hit on the head ball in
+# ball radii toward that rail, speed m/s, tip height). Shares are from the 2026-12-24 study:
+# rack balls pushing at once (physics/rack_contact.py), today's arm error, 0.5 mm racks that the
+# breaks were not chosen on. Numbers before that date came from a rack model that dropped too many.
+
+# 9-ball: straight at the 1 from the middle, hard. Drops a ball without a scratch on 64% of 600
+# racks and leaves a shot on 69%; 64% too with balls 0.1 mm or 1 mm apart.
+NINE_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.0, 0.0, 11.0, 0.05),
+    (0.0, 0.0, 10.0, 0.05),  # 66% of 300 racks
 )
+
+# 9-ball from beside a long rail, to drop the wing ball. Behind the centre break on hand racks
+# (50%); about level with it on template racks with 0.1 mm gaps (62%).
+SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.57, 0.1, 10.0, 0.2),
+    (0.59, -0.1, 11.0, 0.2),
+)
+
+# 10-ball: full on the 1 from beside a long rail, hard. Drops a ball on 73% of 600 racks; 62% at
+# 0.1 mm, 54% at 1 mm. The soft head-on break used before (7 m/s) really drops one on 41%.
+TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.59, 0.0, 12.0, 0.05),
+    (0.4, -0.1, 12.0, 0.05),  # 71%
+)
+KNOWN_BREAKS = {"nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
 
 # The most repeatable break found by pool.break_repeat (2026-12-12): side-rail spot, as
 # SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
+# That search used the old rack model. With the rack balls pushing at once (2026-12-24, 200
+# racks) it repeats far worse: today's arm drops a ball on 47% and balls stop about 45 cm from
+# their usual spots (was 81% and 10 cm). It needs a new search.
 DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
 
 # Chinese 8-ball breaks, from the 2026-12-24 study (today's arm error, rack balls pushing at
@@ -110,12 +132,21 @@ class BreakPlan:
     score: float  # keeps_table * leaves_a_shot ("safe": share up with a shot, + 0.1 x share that dropped a ball)
 
 
+# game -> (its rules at the start of a rack, its rack)
+GAMES: dict[str, tuple[Callable, Callable[[random.Random, float], TableState]]] = {
+    "nine": (NineBallGame, nine_ball_rack),
+    "ten": (TenBallGame, ten_ball_rack),
+    "eight": (EightBallGame, eight_ball_rack),
+    "chinese": (ChineseEightBallGame, eight_ball_rack),
+}
+
+
 def _new_game(game: str):
-    return {"nine": NineBallGame, "eight": EightBallGame, "chinese": ChineseEightBallGame}[game]()
+    return GAMES[game][0]()
 
 
 def _rack(game: str) -> Callable[[random.Random, float], TableState]:
-    return (lambda rng, gap: nine_ball_rack(rng, gap)) if game == "nine" else (lambda rng, gap: eight_ball_rack(rng, gap))
+    return GAMES[game][1]
 
 
 def _legal_targets(game_state) -> frozenset[int]:
@@ -146,9 +177,9 @@ class BreakPlanner:
             x, y, offset, speed, height = CHINESE_TEMPLATE_BREAK if s.rack_gap <= TEMPLATE_GAP else CHINESE_BREAK
             return self._judge((x, y), self._shot((x, y), offset, speed, height), racks)
         tried = []
-        if s.style == "side_rail":
-            for y, offset, speed, height in SIDE_RAIL_BREAKS:
-                for side in (1, -1):  # mirror onto the other rail: aim mirrors too
+        if s.style in KNOWN_BREAKS:
+            for y, offset, speed, height in KNOWN_BREAKS[s.style]:
+                for side in (1, -1) if y or offset else (1,):  # mirror onto the other rail: aim mirrors too
                     cue_ball = (s.cue_x, side * y)
                     tried.append(self._judge(cue_ball, self._shot(cue_ball, side * offset, speed, height), racks))
         else:

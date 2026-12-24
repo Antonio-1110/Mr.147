@@ -24,8 +24,8 @@ from multiprocessing import Pool
 
 from mr147.interfaces.cue_arm import Shot
 from mr147.pool.balls import ball_id
+from mr147.pool.break_shot import GAMES, _legal_targets
 from mr147.pool.chinese_eight_ball import break_points
-from mr147.pool.break_shot import _legal_targets, _new_game, _rack
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import BALL_RADIUS, FOOT_SPOT, HEAD_STRING_X, Position, distance
 from mr147.shot_planner import pot_geometry
@@ -64,7 +64,7 @@ class Trial:
     potted: tuple[str, ...]
     pockets: tuple[str, ...]
     leaves_shot: bool  # legal pot and the next ball can be potted from where the cue ball stopped
-    nine_on_break: bool
+    nine_on_break: bool  # the 9 dropped on the break and won (never in 10-ball)
     cue_end: Position | None
     # No scratch and a pot for the next shot, whether or not anything dropped. What matters
     # when the robot keeps shooting after a dry break (see robot.PoolRobot keep_going_after_break).
@@ -77,14 +77,15 @@ class Trial:
 def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float,
              game_kind: str = "nine") -> Trial:
     rng = random.Random(rack_seed)
-    rack = _rack(game_kind)(rng, gap)
+    new_game, make_rack = GAMES[game_kind]
+    rack = make_rack(rng, gap)
     cue = (cand.cue_x + rng.gauss(0, place_error), cand.cue_y + rng.gauss(0, place_error))
     table = rack.with_ball_at("white", cue)
     shot = cand.shot()
     if arm is not None:
         shot = arm.add_to(shot, rng)
     result = physics.simulate(table, shot)
-    game = _new_game(game_kind)
+    game = new_game()
     game.play(outcome_of(result))
     potted = tuple(result.potted_ball_ids)
     pockets = tuple(physics.pocket_names[i] for i in result.pockets_entered)
@@ -103,7 +104,7 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
     unmoved = sum(1 for b, p in rack.positions.items()
                   if b != "white" and b in after and distance(p, after[b]) < 0.03)
     has_shot = has_shot and unmoved <= 1
-    return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and "9" in potted,
+    return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and game.is_over,
                  result.final_table.positions.get("white"), has_shot, unmoved,
                  game.last_foul is None, break_points(result))
 
@@ -166,7 +167,7 @@ def candidates(full: bool, game_kind: str = "nine") -> list[Candidate]:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--game", choices=("nine", "chinese"), default="nine",
+    ap.add_argument("--game", choices=("nine", "ten", "chinese"), default="nine",
                     help="chinese: 15-ball rack on the Chinese table, legal only with 4 break points")
     ap.add_argument("--racks", type=int, default=4)
     ap.add_argument("--gap", type=float, default=0.0005, help="metres between racked balls (0.0005 = half a mm)")

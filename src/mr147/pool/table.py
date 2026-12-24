@@ -60,6 +60,7 @@ AMERICAN_TABLE = POOL_TABLE = GameTable(
     corner_pocket_opening=CORNER_POCKET_OPENING,
     middle_pocket_opening=MIDDLE_POCKET_OPENING,
     simulator_style="pool",
+    rack_contact="together",
 )
 
 # Chinese 8-ball (heyball). The playing area and balls are the same as American pool:

@@ -163,15 +163,15 @@ cue ball in a good place for the next one.
         simulated_table.py    fake camera + cue arm for testing on a laptop
         layouts.py            random tables, full rack, after a break-off
         play.py               watch it play a break
-      pool/                 everything pool (8-ball and 9-ball)
+      pool/                 everything pool (8-ball, 9-ball and 10-ball)
         table.py, balls.py    9-foot table numbers, balls "1".."15" and "white"
-        eight_ball.py, nine_ball.py   the rules (replayed on every simulated shot)
+        eight_ball.py, nine_ball.py, ten_ball.py   the rules (replayed on every simulated shot)
         shot_goals.py         what counts as a good pool shot
         break_shot.py         picks the break: tries cue spots, aims and speeds on messy racks
         ball_in_hand.py       where to put the cue ball when the robot places it
         robot.py              PoolRobot: break, then look -> plan -> shoot -> check
         simulated_table.py    fake camera + cue arm for pool
-        layouts.py            9-ball and 8-ball racks, random tables
+        layouts.py            9-ball, 10-ball and 8-ball racks, random tables
         play.py               watch it clear a rack
       interfaces/           contracts with the other teams
         vision.py             Detection, DetectionFrame, ViewRequest, VisionSystem
@@ -215,13 +215,14 @@ Pool:
 
     uv run python -m mr147.pool.play --game nine --seed 0 --racks 5
     uv run python -m mr147.pool.play --game eight --seed 0 --perfect-hardware
+    uv run python -m mr147.pool.play --game ten --seed 0 --perfect-hardware     # 10-ball
     uv run python -m mr147.pool.play --game chinese --seed 0     # Chinese 8-ball
 
 **Tables.** Each game plays on its own kind of table (`pool/table.py`, `--table` picks another):
 
 | Table | Used for | Playing area | Corner / middle pocket opening | Jaws |
 |---|---|---|---|---|
-| `american` | 9-ball, 8-ball | 2540 x 1270 mm | 116 / 129 mm (WPA) | angled, straight cut |
+| `american` | 9-ball, 10-ball, 8-ball | 2540 x 1270 mm | 116 / 129 mm (WPA) | angled, straight cut |
 | `chinese` | Chinese 8-ball | 2540 x 1270 mm | 85 / 90 mm (no rule book number: measure yours) | rounded, snooker style |
 
 Balls are 57.15 mm on both. The Chinese pockets throw out balls that come in at an
@@ -240,13 +241,20 @@ breaks full on the front ball at 13 m/s: with today's arm error 98% are legal an
 half drop a ball. With every ball touching (`--rack-gap 0.00003`) it plays another
 break that drops one 61% of the time. On this table the rack takes the break with all
 its balls pushing on each other at once (`physics/rack_contact.py`), which matches
-professional 8-ball break numbers; the other games still use pooltool's one pair at a
-time (`GameTable.rack_contact`).
+professional 8-ball break numbers. 9-ball and 10-ball use it too; snooker still uses
+pooltool's one pair at a time (`GameTable.rack_contact`).
 
     uv run python -m mr147.pool.play --game chinese --seed 400 --racks 10 --perfect-hardware --keep-going-after-break
 
 `--keep-going-after-break` plays on after a dry or illegal break, to measure the run-out;
 the last line of the summary counts the racks that also hold up under match rules.
+
+**10-ball** is lowest ball first like 9-ball, with two differences: after the break every shot
+is called (that ball, that pocket), and the 10 only wins as the last ball. Dropped earlier,
+even on the break, it goes back on the foot spot. The robot breaks full on the 1 from beside
+a long rail at 12 m/s and drops a ball on about 73% of racks with today's arm error; its 9-ball
+break, from the middle at 11 m/s, on about 64% (`TEN_BALL_BREAKS`, `NINE_BALL_BREAKS` in
+`pool/break_shot.py`). Measure other breaks with `python -m mr147.pool.break_study --game ten`.
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works

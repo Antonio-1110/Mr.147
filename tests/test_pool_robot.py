@@ -117,7 +117,7 @@ def test_dry_break_carries_on_when_told_to(physics):
     from mr147.shot_planner import pot_geometry
 
     cue_ball = (HEAD_STRING_X - 0.03, 0.0)
-    soft = Shot(pot_geometry.direction_deg(cue_ball, FOOT_SPOT), 1.5)  # far too soft to drop anything
+    soft = Shot(pot_geometry.direction_deg(cue_ball, FOOT_SPOT), 3.0)  # far too soft to drop anything
 
     robot, _ = _robot_after_bad_break(physics, cue_ball, soft, keep_going=False)
     report = robot.run_rack(max_shots=3)
