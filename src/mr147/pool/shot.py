@@ -16,12 +16,14 @@ class ShotOutcome:
     first_ball_hit:          the first ball the cue ball touched (None = touched nothing)
     potted:                  every ball that went down, cue ball (0) included, in order
     pockets:                 which pocket each potted ball went into (index into
-                             mr147.pool.table.POCKETS). Only the 8 in 8-ball needs it.
+                             mr147.pool.table.POCKETS). Only the 8 in 8-ball and called
+                             shots in 10-ball need it.
     cushion_after_contact:   did any ball touch a cushion after the first contact?
                              (Needed when nothing is potted, or it's a foul.)
     balls_to_cushion_on_break: how many object balls reached a cushion on the break
     cue_ball_off_table:      the cue ball jumped off the table
-    called_pocket:           the pocket called for the 8 (8-ball only)
+    called_pocket:           the pocket called: for the 8 in 8-ball, for every shot in 10-ball
+    called_ball:             the ball called (10-ball only)
     break_points:            Chinese 8-ball break: one point per ball sent back over the head
                              string and one per ball potted (None = not measured)
     """
@@ -34,10 +36,17 @@ class ShotOutcome:
     cue_ball_off_table: bool = False
     called_pocket: int | None = None
     break_points: int | None = None
+    called_ball: int | None = None
 
     @property
     def object_balls_potted(self) -> tuple[int, ...]:
         return tuple(b for b in self.potted if b != CUE_BALL)
+
+    @property
+    def made_the_call(self) -> bool:
+        """The called ball went into the called pocket."""
+        return (self.called_ball in self.potted and self.called_pocket is not None
+                and self.pockets.get(self.called_ball) == self.called_pocket)
 
     @property
     def scratched(self) -> bool:
@@ -46,7 +55,7 @@ class ShotOutcome:
 
 
 def basic_foul(outcome: ShotOutcome, legal_first_balls: frozenset[int], is_break: bool) -> str | None:
-    """The fouls 8-ball and 9-ball share. Returns why it's a foul, or None."""
+    """The fouls 8-ball, 9-ball and 10-ball share. Returns why it's a foul, or None."""
     from mr147.pool.balls import describe  # local import keeps this file dependency-free
 
     if outcome.first_ball_hit is None:

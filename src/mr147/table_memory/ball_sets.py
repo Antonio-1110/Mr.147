@@ -62,4 +62,8 @@ POOL_BALLS = BallSet(
 # 9-ball uses only balls 1 to 9, all racked at the start.
 NINE_BALL_BALLS = replace(POOL_BALLS, full_set=Counter({str(n): 1 for n in range(1, 10)}), start_known=True)
 
+# 10-ball: balls 1 to 10. The 10 goes back on the foot spot if it drops early, so it can always reappear.
+TEN_BALL_BALLS = replace(POOL_BALLS, full_set=Counter({str(n): 1 for n in range(1, 11)}), start_known=True,
+                         spots={"10": pool_table.FOOT_SPOT})
+
 BALL_SETS = {b.game: b for b in (SNOOKER_BALLS, POOL_BALLS)}

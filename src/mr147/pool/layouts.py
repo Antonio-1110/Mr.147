@@ -55,6 +55,17 @@ def nine_ball_rack(rng: random.Random, gap: float = 0.0005, cue_ball: Position |
     return TableState(positions)
 
 
+def ten_ball_rack(rng: random.Random, gap: float = 0.0005, cue_ball: Position | None = None) -> TableState:
+    """Triangle of 10: 1 at the apex on the foot spot, 10 in the middle, the rest anywhere."""
+    spots = _rack_spots([1, 2, 3, 4], gap)
+    others = [2, 3, 4, 5, 6, 7, 8, 9]
+    rng.shuffle(others)
+    numbers = [1, *others[:3], 10, *others[3:]]  # spot 4 is the middle of the third row
+    positions = {ball_id(n): _jitter(s, rng, gap) for n, s in zip(numbers, spots)}
+    positions["white"] = cue_ball or (HEAD_STRING_X - 0.05, 0.0)
+    return TableState(positions)
+
+
 def eight_ball_rack(rng: random.Random, gap: float = 0.0005, cue_ball: Position | None = None) -> TableState:
     """15 balls, 8 in the middle of the third row, one solid and one stripe in the back corners."""
     spots = _rack_spots([1, 2, 3, 4, 5], gap)
