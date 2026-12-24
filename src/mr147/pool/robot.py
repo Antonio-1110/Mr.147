@@ -25,15 +25,19 @@ from mr147.interfaces.vision import DetectionFrame, ViewRequest, VisionSystem
 from mr147.pool.ball_in_hand import place_and_plan
 from mr147.pool.balls import CUE_BALL, EIGHT_BALL, ball_id, describe, number_of
 from mr147.pool.break_shot import BreakPlanner
+from mr147.pool.chinese_eight_ball import ChineseEightBallGame
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
-from mr147.pool.shot_goals import eight_ball_goal, nine_ball_goal
+from mr147.pool.shot_goals import eight_ball_goal, eight_ball_goals_by_group, nine_ball_goal
 from mr147.pool.table import HEAD_SPOT, Position, respot_position
 from mr147.shot_planner import ShotPlanner
 from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, FrameCheck, TableMemory
 
 log = logging.getLogger(__name__)
+
+
+GAME_RULES = {"nine": NineBallGame, "eight": EightBallGame, "chinese": ChineseEightBallGame}
 
 
 class PlacesBalls(Protocol):
@@ -62,12 +66,13 @@ class PoolRobot:
         cue_arm: CueArm,
         hand: PlacesBalls,
         planner: ShotPlanner,
-        game: str = "nine",  # "nine" or "eight"
+        game: str = "nine",  # "nine", "eight" or "chinese"
         break_planner: BreakPlanner | None = None,
         better_views_before_giving_up: int = 3,
         line_up: bool = False,
         keep_going_after_break: bool = False,
         push_out_if_better_by: float | None = 0.1,
+        in_order: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -90,9 +95,11 @@ class PoolRobot:
         # this much better odds of potting the ball on and then the ball after (the planner's
         # quick two-ahead estimate, for both). None: only push out when there is no pot at all.
         self.push_out_if_better_by = push_out_if_better_by
+        # 9-ball: run every ball in order (only the ball on may drop; the 9 last).
+        self.in_order = in_order
         self._hand_in_kitchen = False
         self.memory = TableMemory(balls=NINE_BALL_BALLS if game == "nine" else POOL_BALLS)
-        self.game = NineBallGame() if game == "nine" else EightBallGame()
+        self.game = GAME_RULES[game]()
         self.balls_potted = 0
         self.shots = 0
         self.shot_list: list[str] = []
@@ -129,15 +136,35 @@ class PoolRobot:
         """Forget the break's foul or miss: the robot plays on, and may push out as after a legal break."""
         game = self.game
         game.shooter, game.last_foul, game.ball_in_hand = 0, None, False
-        game.fouls_in_a_row[0] = 0
-        if hasattr(game, "push_out_available"):
+        if isinstance(game, NineBallGame):  # 8-ball counts no fouls and has no push out
+            game.fouls_in_a_row[0] = 0
             game.push_out_available = True
         self._hand_in_kitchen = scratched
 
     # ---- one shot ----------------------------------------------------------------------
 
     def _goal(self):
-        return nine_ball_goal(self.game) if isinstance(self.game, NineBallGame) else eight_ball_goal(self.game)
+        if isinstance(self.game, NineBallGame):
+            return nine_ball_goal(self.game, in_order=self.in_order)
+        return eight_ball_goal(self.game)
+
+    def _choosing_group(self) -> bool:
+        """8-ball, open table, perfect arm: worth playing both groups out before taking one."""
+        return (isinstance(self.game, EightBallGame) and self.game.table_is_open
+                and self.planner.settings.trust_simulation)
+
+    def _place_and_plan(self, table, goal, behind_head_string: bool = False):
+        goals = eight_ball_goals_by_group(self.game) if self._choosing_group() else [goal]
+        placed = [(g, place_and_plan(table, g, self.planner, behind_head_string=behind_head_string)) for g in goals]
+        placed = [(g, p) for g, p in placed if p is not None]
+        if len(placed) < 2:
+            return placed[0][1] if placed else None
+
+        def how_far(pair):
+            _, (spot, plan) = pair
+            return self.planner.leads_to_finish(table.with_ball_at("white", spot), plan), plan.score
+
+        return max(placed, key=how_far)[1]
 
     def _play_one_shot(self) -> str | None:
         table = self.memory.table
@@ -145,24 +172,27 @@ class PoolRobot:
         placed = None
         if self._hand_in_kitchen:  # scratched on the break: cue ball goes behind the head string
             self._hand_in_kitchen = False
-            placed = place_and_plan(table, goal, self.planner, behind_head_string=True)
+            placed = self._place_and_plan(table, goal, behind_head_string=True)
             if placed is None:  # nothing to pot from there: put it on the head spot and push out
                 self.hand.place_ball("white", HEAD_SPOT)
                 self._look(first=False)
                 table = self.memory.table
-            else:
+            elif isinstance(self.game, NineBallGame):
                 self.game.push_out_available = False  # it is ball in hand now, not a push out
         if placed is not None:
             spot, plan = placed
             self.hand.place_ball("white", spot)
         elif self.game.ball_in_hand:
-            placed = place_and_plan(table, goal, self.planner)
+            placed = self._place_and_plan(table, goal)
             if placed is None:
                 return "ball in hand, but no pot anywhere"
             spot, plan = placed
             self.hand.place_ball("white", spot)
         else:
-            plan = self.planner.plan_for(table, goal)
+            if self._choosing_group():
+                plan = self.planner.plan_between(table, eight_ball_goals_by_group(self.game))
+            else:
+                plan = self.planner.plan_for(table, goal)
             if getattr(self.game, "push_out_available", False):
                 if plan is None:
                     return self._push_out(goal)

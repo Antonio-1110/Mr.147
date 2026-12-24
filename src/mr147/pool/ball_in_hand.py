@@ -67,9 +67,13 @@ def place_and_plan(
         if any(distance(spot, t) < 0.1 for t in tried):  # don't plan almost the same spot twice
             continue
         tried.append(spot)
-        plan = planner.plan_for(table.with_ball_at(planner.physics.table.cue_ball, spot), goal)
-        if plan is not None and (best is None or plan.score > best[1].score):
-            best = (spot, plan)
+        placed = table.with_ball_at(planner.physics.table.cue_ball, spot)
+        plan = planner.plan_for(placed, goal)
+        if plan is not None:
+            if planner.leads_to_finish(placed, plan):  # perfect arm: the whole rack follows from here
+                return spot, plan
+            if best is None or plan.score > best[1].score:
+                best = (spot, plan)
         if len(tried) >= spots_to_plan:
             break
     return best

@@ -5,7 +5,8 @@
     uv run python -m mr147.pool.play --game chinese --seed 0   # Chinese 8-ball, on a Chinese table
 
 Each game plays on its own kind of table (American 9-ball and 8-ball: wide pockets with
-angled jaws; Chinese 8-ball: tight pockets with rounded jaws). --table picks another.
+angled jaws; Chinese 8-ball: tight pockets with rounded jaws). --table picks another,
+--pockets 85,90 sets measured pocket openings (mm).
     uv run python -m mr147.pool.play --racks 10          # summary over 10 racks
     uv run python -m mr147.pool.play --seed 0 --show-plans outputs/pool-plans.html
                                     # a web page with every shot considered, rack by rack
@@ -32,18 +33,18 @@ from pathlib import Path
 from mr147.physics import PhysicsSimulator
 from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import BreakPlanner, BreakSettings
+from mr147.pool.chinese_eight_ball import BREAK_POINTS_NEEDED, break_points
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
-from mr147.pool.table import TABLES
+from mr147.pool.table import TABLES, with_pockets
 from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
 
 # game -> (name for people, rules the robot plays by, the table it is played on)
 GAMES = {
     "nine": ("9-ball", "nine", "american"),
     "eight": ("8-ball", "eight", "american"),
-    # Chinese 8-ball: the robot clears in one visit, so 8-ball rules cover it (own group, then the 8).
-    "chinese": ("Chinese 8-ball", "eight", "chinese"),
+    "chinese": ("Chinese 8-ball", "chinese", "chinese"),
 }
 
 
@@ -52,6 +53,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--game", choices=tuple(GAMES), default="nine",
                         help="nine (American 9-ball), eight (American 8-ball) or chinese (Chinese 8-ball)")
     parser.add_argument("--table", choices=tuple(TABLES), help="table kind; default: the game's own")
+    parser.add_argument("--pockets", metavar="CORNER,MIDDLE",
+                        help="pocket openings in mm (gap between the jaws), e.g. 85,90 for a measured hall table; "
+                             "default: the table kind's own")
     parser.add_argument("--seed", type=int, default=0, help="which rack to play (first one, with --racks)")
     parser.add_argument("--racks", type=int, default=1, help="play this many racks and print a summary")
     parser.add_argument("--aim-error-deg", type=float, default=0.03, help="cue arm aim error (1 sd)")
@@ -92,6 +96,9 @@ def main(argv: list[str] | None = None) -> None:
                              "the head string), to measure the run-out on its own")
     parser.add_argument("--safe-break", action="store_true",
                         help="choose the break that keeps the cue ball up and leaves a shot, dropped ball or not")
+    parser.add_argument("--in-order", action="store_true",
+                        help="9-ball: run every ball in order (only the ball on may drop, so no early 9 off a "
+                             "combination; the break itself is not limited)")
     parser.add_argument("--side-rail-break", action="store_true",
                         help="break from beside a long rail to drop the wing ball (drops a ball about 90%% of "
                              "the time on tight racks)")
@@ -100,7 +107,7 @@ def main(argv: list[str] | None = None) -> None:
                              "the same break (break_shot.DISPLAY_BREAK) with no search; prints whether racks were "
                              "cleared with the same shots")
     parser.add_argument("--rack-gap", type=float, default=0.0005,
-                        help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template)")
+                        help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template, 0.00003 = balls touching)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -118,11 +125,17 @@ def main(argv: list[str] | None = None) -> None:
     plan_arm, plan_camera_m = (todays_arm, camera_mm / 1000) if trust else (arm or CueArmError(0, 0, 0), camera_m)
 
     name, rules, own_table = GAMES[args.game]
-    physics = PhysicsSimulator(TABLES[args.table or own_table])
+    game_table = TABLES[args.table or own_table]
+    if args.pockets:
+        corner_mm, middle_mm = (float(v) for v in args.pockets.split(","))
+        game_table = with_pockets(game_table, corner_mm / 1000, middle_mm / 1000)
+        name += f" ({corner_mm:g} mm corners, {middle_mm:g} mm middles)"
+    physics = PhysicsSimulator(game_table)
     if args.table and args.table != own_table:
         name += f" on a {args.table} table"
     rack = nine_ball_rack if rules == "nine" else eight_ball_rack
     results = []
+    real_rules = 0  # Chinese 8-ball: cleared, and the break itself kept the turn
     renderer = None
     for seed in range(args.seed, args.seed + args.racks):
         settings = PlannerSettings(
@@ -158,7 +171,8 @@ def main(argv: list[str] | None = None) -> None:
                 from mr147.vision.scene import Renderer
 
                 renderer = Renderer(1280, 720, seed=seed)
-            vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer)
+            vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer,
+                                game_table=physics.table)
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 
@@ -172,7 +186,9 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
-        if args.display_break:
+        if rules == "chinese":  # one fixed break, legal under the heyball rules
+            break_settings = BreakSettings(style="chinese", rack_gap=args.rack_gap)
+        elif args.display_break:
             break_settings = BreakSettings(style="display")
         elif args.side_rail_break:
             break_settings = BreakSettings(aim_for="drop", style="side_rail")
@@ -180,7 +196,8 @@ def main(argv: list[str] | None = None) -> None:
             break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
-                          push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by)
+                          push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by,
+                          in_order=args.in_order)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))
@@ -201,10 +218,13 @@ def main(argv: list[str] | None = None) -> None:
                        else f"Stopped after {report.balls_potted} balls in {report.shots} shots ({report.note})")
             print(f"replay: {timeline.write(page, summary)}")
         results.append(report)
+        points = break_points(table.first_result)
+        real_rules += report.won and report.break_result == "potted" and points >= BREAK_POINTS_NEEDED
         print(
             f"rack {seed}: {'CLEARED' if report.won else 'stopped'}  {report.balls_potted} balls in "
             f"{report.shots} shots ({report.note}, {time.time() - started:.0f}s)  "
             f"break: {report.break_result}, {report.balls_on_break} down"
+            + (f", {points} points{'' if points >= BREAK_POINTS_NEEDED else ' (illegal)'}" if rules == "chinese" else "")
             + (f"  shots: {' '.join(report.shot_list)}" if args.display_break else "")
         )
     if args.racks > 1:
@@ -215,6 +235,8 @@ def main(argv: list[str] | None = None) -> None:
         for kind in sorted(breaks):
             group = [r for r in results if r.break_result == kind]
             print(f"  after a {kind} break: {sum(r.won for r in group)} of {len(group)} cleared")
+        if rules == "chinese":
+            print(f"break and run under match rules (legal break that drops a ball, then cleared): {real_rules}")
         if args.display_break:
             ways = Counter(tuple(r.shot_list) for r in results if r.won)
             print(f"cleared in {len(ways)} different ways (shot orders); most common used {ways.most_common(1)[0][1] if ways else 0} times")

@@ -61,6 +61,8 @@ from mr147.snooker.balls import Colour
 from mr147.snooker.table import Position
 from mr147.table_memory.table_state import TableState
 
+SAME_TABLE_M = 0.0005  # every ball within this of where a finish expected it: same table
+
 
 @dataclass
 class PlannerSettings:
@@ -150,6 +152,11 @@ class PlannerSettings:
     # the next two shots are planned in full after the best few shots, and the shot that
     # really leads on is played.
     trust_verify_below: float = 0.5
+    # Perfect arm: with this many shots or fewer to finish (games whose ShotGoal says so, like
+    # 8-ball), play the rest out for real before choosing, and keep to that finish while the
+    # table comes out as expected. Looking two ahead can't see a ball that will be left without
+    # a pot at the end. 8 = the whole rack in 8-ball.
+    trust_play_out_last: int = 8
     # Perfect arm: re-simulate each candidate shot with the balls listed in other orders and
     # drop those whose outcome changes (chaotic cluster contacts that only "work" by luck).
     trust_order_check: bool = True
@@ -241,6 +248,11 @@ class ShotPlanner:
         self.physics = physics
         self.settings = settings or PlannerSettings()
         self.windows = PocketWindows(physics) if self.settings.aim_through_mouth else None
+        self._verified: float | None = None  # set by _verify: how far the latest choice really leads
+        # Perfect arm: finishes played out to the end, as (table, shot to play from it). While the
+        # table comes out as expected the planner keeps to them; planning afresh could wander off
+        # a finish it had already found.
+        self._known_finish: list[tuple[TableState, PlannedShot]] = []
         self.last_search: PlanSearch | None = None  # what the latest plan_for() looked at
 
     def plan(
@@ -260,15 +272,56 @@ class ShotPlanner:
 
     def plan_for(self, table: TableState, goal: ShotGoal) -> PlannedShot | None:
         """Any game: the best shot that does what `goal` asks. None if no pot could be found."""
+        self._verified = None
+        if self.settings.trust_simulation and goal.shots_left is not None:
+            known = self._known_plan(table)
+            if known is not None and known.target in goal.targets:
+                return known
         plan = self._plan_for(table, goal)
-        if plan is None and self.settings.wide_search_when_stuck:
+        verified = self._verified  # perfect arm: how far the chosen shot really leads (None = not checked)
+        dead_end_ahead = verified is not None and verified < 2.0
+        if (plan is None or dead_end_ahead) and self.settings.wide_search_when_stuck:
+            # Nothing pots, or (perfect arm) every shot looked at runs into a dead end within
+            # two shots: search again, wider, and keep the wider plan if it leads further.
             normal = self.settings
             self.settings = self.wide_settings()
             try:
-                plan = self._plan_for(table, goal, wide=True)
+                self._verified = None
+                wide_plan = self._plan_for(table, goal, wide=True)
             finally:
                 self.settings = normal
+            wide_value = self._verified
+            if wide_value is None:  # not checked: its position looked solid (or it ends the game)
+                wide_value = 2.0 if wide_plan is not None and (wide_plan.two_ahead or 0.0) >= self.settings.trust_verify_below else 0.0
+            if plan is None or (wide_plan is not None and wide_value > verified):
+                plan = wide_plan
         return plan
+
+    def plan_between(self, table: TableState, goals: list[ShotGoal]) -> PlannedShot | None:
+        """Perfect arm, a choice of goals (8-ball: solids or stripes): the plan of the first
+        goal, most open balls first, that can be played out to the end; else the best score."""
+        plans = []
+        for goal in sorted(goals, key=lambda g: self._openness(table, g), reverse=True):
+            plan = self.plan_for(table, goal)
+            if plan is not None:
+                if self.leads_to_finish(table, plan):
+                    return plan
+                plans.append(plan)
+        return max(plans, key=lambda p: p.score, default=None)
+
+    def leads_to_finish(self, table: TableState, plan: PlannedShot) -> bool:
+        """Has the rest of the rack after this shot been played out to the end already?"""
+        if not self._known_finish:
+            return False
+        return self._known_plan(self.physics.simulate(table, plan.shot).final_table) is not None
+
+    def _known_plan(self, table: TableState) -> PlannedShot | None:
+        """The next shot of a finish already played out, if the table is just as it expected."""
+        for expected, plan in self._known_finish:
+            if expected.positions.keys() == table.positions.keys() and all(
+                    pot_geometry.distance(p, table.positions[b]) < SAME_TABLE_M for b, p in expected.positions.items()):
+                return plan
+        return None
 
     def wide_settings(self) -> PlannerSettings:
         """The settings for a last, wider search when the normal one finds nothing that pots."""
@@ -350,9 +403,10 @@ class ShotPlanner:
             steady = tuple(p for p in confirmed if self._same_in_any_order(table, p, goal))
             confirmed = steady or confirmed
         choice = self._choose(confirmed)
+        play_out = goal.shots_left is not None and 2 <= goal.shots_left <= s.trust_play_out_last
         if (s.trust_simulation and choice is not None and choice.two_ahead is not None
-                and choice.two_ahead < s.trust_verify_below):
-            choice = self._verify(confirmed, choice, candidate_of, goal)
+                and (play_out or choice.two_ahead < s.trust_verify_below)):
+            choice = self._verify(confirmed, choice, candidate_of, goal, goal.shots_left - 1 if play_out else 2)
         if choice is not None and confirmed:
             confirmed = (choice,) + tuple(p for p in confirmed if p is not choice)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
@@ -368,7 +422,7 @@ class ShotPlanner:
                 result = self.physics.simulate(TableState(dict(order)), plan.shot)
             except ValueError:
                 return False
-            if result.escaped_ball_ids or not goal.is_success(result, plan.pocket) \
+            if result.unreliable or not goal.is_success(result, plan.pocket) \
                     or plan.potted_ball not in result.potted_ball_ids:
                 return False
             stops = result.final_table.positions.get(cue)
@@ -411,41 +465,56 @@ class ShotPlanner:
         return self.best_next_shot(c.table_after, next_goal)
 
     def _verify(self, shots: tuple[PlannedShot, ...], choice: PlannedShot, candidate_of: dict,
-                goal: ShotGoal) -> PlannedShot:
-        """Perfect arm, shaky position: play the next two shots for real (each planned in full,
-        banks and kicks too) after the best few shots, and keep the one that gets furthest."""
+                goal: ShotGoal, depth: int = 2) -> PlannedShot:
+        """Perfect arm, shaky position or the last few shots: play the next `depth` shots for real
+        (each planned in full, banks and kicks too) after the best few shots, and keep the one
+        that gets furthest."""
         s = self.settings
         ranked = sorted((p for p in shots if p.two_ahead is not None), key=lambda p: p.score, reverse=True)
         ranked = [choice] + [p for p in ranked if p is not choice][: s.trust_rescue_finalists - 1]
         best, best_value = choice, -1.0
         for p in ranked:
+            steps: list[tuple[TableState, PlannedShot]] = []
             c = candidate_of.get(id(p))
             if c is None:
                 continue
-            value = self._shots_that_follow(c.table_after, goal.next_goal(c.result, c.table_after))
+            value = self._shots_that_follow(c.table_after, goal.next_goal(c.result, c.table_after), depth, steps)
             if value > best_value + 1e-9:
                 best, best_value = p, value
-            if value >= 2.0:  # two real shots follow (or the game is won): good enough
+            if value >= 2.0:  # all those shots follow (or the game is won): good enough
+                if goal.shots_left is not None and depth >= goal.shots_left - 1:
+                    self._known_finish += steps
                 break
+        self._verified = best_value
         return best
 
-    def _shots_that_follow(self, table: TableState, goal: ShotGoal | None) -> float:
-        """How many of the next two shots can really be played from here (2 if the game ends
-        first), plus a little for how good the first of them is."""
+    def _shots_that_follow(self, table: TableState, goal: ShotGoal | None, depth: int = 2,
+                           steps: list[tuple[TableState, PlannedShot]] | None = None) -> float:
+        """How many of the next `depth` shots can really be played from here, scaled so that all
+        of them (or the end of the game) is 2, plus a little for how good the first of them is.
+        `steps`, if given, collects each table met and the shot played from it."""
         if goal is None:
             return 2.0
         nested = ShotPlanner(self.physics, replace(
-            self.settings, wide_search_when_stuck=False, trust_verify_below=0.0, trust_rescue_finalists=0))
-        first = nested.plan_for(table, goal)
-        if first is None:
-            return 0.0
-        result = self.physics.simulate(table, first.shot)
-        after = goal.respot(result.final_table, result)
-        then = goal.next_goal(result, after) if goal.next_goal is not None else None
-        if then is None:
-            return 2.0
-        second = nested.plan_for(after, then)
-        return (1.0 if second is None else 2.0) + 0.5 * first.score
+            self.settings, wide_search_when_stuck=False, trust_verify_below=0.0, trust_play_out_last=0,
+            trust_rescue_finalists=0))
+        played, first_score = 0, 0.0
+        while played < depth:
+            plan = nested.plan_for(table, goal)
+            if plan is None:
+                break
+            if steps is not None:
+                steps.append((table, plan))
+            first_score = first_score or plan.score
+            played += 1
+            if played == depth:
+                break
+            result = self.physics.simulate(table, plan.shot)
+            table = goal.respot(result.final_table, result)
+            goal = goal.next_goal(result, table) if goal.next_goal is not None else None
+            if goal is None:
+                return 2.0
+        return 2.0 / depth * (played + 0.5 * first_score) if played else 0.0
 
     def _real_next_value(self, table: TableState, goal: ShotGoal | None) -> float:
         """Plan the next shot for real (any kind) from this table: 0 if nothing pots,
@@ -480,7 +549,7 @@ class ShotPlanner:
                         result = self.physics.simulate(table, Shot(direction, speed, height=height))
                     except ValueError:  # a rare numerical failure inside pooltool
                         continue
-                    if result.escaped_ball_ids or not goal.is_success(result, pot.pocket) \
+                    if result.unreliable or not goal.is_success(result, pot.pocket) \
                             or pot.potted_ball not in result.potted_ball_ids:
                         continue
                     after = goal.respot(result.final_table, result)
@@ -713,7 +782,7 @@ class ShotPlanner:
     def _try_shot(self, table: TableState, pot: PotOption, shot: Shot, goal: ShotGoal) -> _Candidate | None:
         """Simulate the shot. If it does its job, score where the cue ball ends up."""
         result = self.physics.simulate(table, shot)
-        if result.escaped_ball_ids:  # works only through a simulator glitch
+        if result.unreliable:  # works only through a simulator glitch
             return None
         if not goal.is_success(result, pot.pocket):
             return None

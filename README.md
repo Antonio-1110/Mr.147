@@ -42,6 +42,10 @@ Make pictures (on your Mac), for snooker or pool:
 
     uv run mr147-gen --game snooker --layouts 500 --views 4
     uv run mr147-gen --game pool --layouts 500 --views 4
+    uv run mr147-gen --game pool --table chinese --layouts 5 --views 2   # Chinese 8-ball tables
+    uv run mr147-gen --game pool --table mixed --layouts 500 --views 4   # both kinds, one detector
+
+`--pockets 84,88` draws a Chinese table with those pocket openings (mm), e.g. ones you measured.
 
 Check that the boxes sit on the balls and pockets:
 
@@ -223,6 +227,26 @@ Pool:
 Balls are 57.15 mm on both. The Chinese pockets throw out balls that come in at an
 angle the American ones would take (a middle pocket takes about 15-30 degrees off
 straight instead of 60).
+
+The table sizes live only in `pool/table.py`; the simulator and the training pictures
+both read them. To try a measured table: `pool.play --game chinese --pockets 84,88`
+(corner, middle, in mm, measured between the jaw noses).
+
+**Chinese 8-ball (heyball).** `--game chinese` plays the WPA/IHPA heyball rules
+(`pool/chinese_eight_ball.py`): the ball hit first decides the group, the 8 needs no
+call, and the break starts within 16 cm of a long cushion and must score 4 points (a
+point per ball sent back over the head string, a point per ball potted). The robot
+breaks full on the front ball at 13 m/s: with today's arm error 98% are legal and about
+half drop a ball. With every ball touching (`--rack-gap 0.00003`) it plays another
+break that drops one 61% of the time. On this table the rack takes the break with all
+its balls pushing on each other at once (`physics/rack_contact.py`), which matches
+professional 8-ball break numbers; the other games still use pooltool's one pair at a
+time (`GameTable.rack_contact`).
+
+    uv run python -m mr147.pool.play --game chinese --seed 400 --racks 10 --perfect-hardware --keep-going-after-break
+
+`--keep-going-after-break` plays on after a dry or illegal break, to measure the run-out;
+the last line of the summary counts the racks that also hold up under match rules.
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works

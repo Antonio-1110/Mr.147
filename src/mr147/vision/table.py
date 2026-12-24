@@ -9,6 +9,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from mr147.game_table import GameTable
+from mr147.pool.table import AMERICAN_TABLE, CHINESE_TABLE
+
 
 @dataclass(frozen=True)
 class TableSpec:
@@ -25,6 +28,10 @@ class TableSpec:
     cushion_w: float = 0.05
     rail_w: float = 0.13
     rail_h: float = 0.045
+    name: str = ""  # table kind: "snooker", "american" or "chinese"
+    jaws: str = "angled"  # pocket jaws: "angled" (American pool) or "rounded" (snooker, Chinese 8-ball)
+    corner_opening: float | None = None  # gap between the jaw noses, when known (pool tables)
+    middle_opening: float | None = None
 
     @property
     def ball_r(self) -> float:
@@ -48,7 +55,8 @@ class TableSpec:
 # too, because their known positions let us work out where the camera is.
 CLASSES = ("red", "yellow", "green", "brown", "blue", "pink", "black", "white", "pocket")
 
-SNOOKER = TableSpec("snooker", 3.569, 1.778, 0.0525, 0.86, 0.037, 0.075, 0.068, 0.02, CLASSES)
+SNOOKER = TableSpec("snooker", 3.569, 1.778, 0.0525, 0.86, 0.037, 0.075, 0.068, 0.02, CLASSES,
+                    name="snooker", jaws="rounded")
 
 # Kept as plain names because the snooker layout code reads them a lot.
 LENGTH, WIDTH, BALL_D = SNOOKER.length, SNOOKER.width, SNOOKER.ball_d
@@ -86,9 +94,27 @@ SPOTS = {
 # Label 0 is the cue ball, then label n is ball number n.
 POOL_CLASSES = ("cue",) + tuple(str(n) for n in range(1, 16)) + ("pocket",)
 
-# 9-foot table (2.54 x 1.27 m playing area), 57.15 mm balls.
-POOL = TableSpec("pool", 2.54, 1.27, 0.05715, 0.78, 0.040, 0.062, 0.067, 0.025, POOL_CLASSES,
-                 cushion_w=0.05, rail_w=0.14, rail_h=0.045)
+# 9-foot tables (2.54 x 1.27 m playing area), 57.15 mm balls. The sizes and pocket
+# openings come from mr147.pool.table, the one place they live. The pockets drawn here
+# grow and shrink with the opening, starting from the American table's (hole radius
+# 62 mm corners, 67 mm middles, middle hole centre 25 mm behind the cushion line).
+_AMERICAN_HOLES = (0.062, 0.067, 0.025)
+
+
+def pool_spec(table: GameTable) -> TableSpec:
+    """How to draw a pool table (mr147.pool.table's GameTable) in the training images."""
+    corner, middle, set_back = _AMERICAN_HOLES
+    c = table.corner_pocket_opening / AMERICAN_TABLE.corner_pocket_opening
+    m = table.middle_pocket_opening / AMERICAN_TABLE.middle_pocket_opening
+    return TableSpec("pool", table.length, table.width, table.ball_diameter, 0.78, 0.040,
+                     round(corner * c, 4), round(middle * m, 4), round(set_back * m, 4), POOL_CLASSES,
+                     cushion_w=0.05, rail_w=0.14, rail_h=0.045, name=table.name, jaws=table.jaws,
+                     corner_opening=table.corner_pocket_opening, middle_opening=table.middle_pocket_opening)
+
+
+POOL = pool_spec(AMERICAN_TABLE)
+CHINESE_POOL = pool_spec(CHINESE_TABLE)
+POOL_TABLES = {"american": POOL, "chinese": CHINESE_POOL}  # pool table kinds, for --table
 
 POOL_HEAD_X = -POOL.length / 4  # head string / head spot
 POOL_FOOT_X = POOL.length / 4  # foot spot, where the rack goes

@@ -109,6 +109,39 @@ def _box(sx: float, sy: float, sz: float, uv_scale: float = 1.0) -> GeomNode:
     return node
 
 
+def _cylinder(radius: float, sz: float, segments: int = 24) -> GeomNode:
+    """Upright cylinder centred on the origin in x/y, from z=0 to z=sz (rounded jaw tips)."""
+    vdata = GeomVertexData("cylinder", GeomVertexFormat.getV3n3t2(), Geom.UHStatic)
+    vw, nw, tw = (GeomVertexWriter(vdata, n) for n in ("vertex", "normal", "texcoord"))
+    for j in range(segments + 1):  # side wall: bottom and top vertex at each angle
+        th = 2 * math.pi * j / segments
+        c, s_ = math.cos(th), math.sin(th)
+        for z in (0.0, sz):
+            vw.addData3(radius * c, radius * s_, z)
+            nw.addData3(c, s_, 0)
+            tw.addData2(j / segments, z)
+    top = vdata.getNumRows()
+    vw.addData3(0, 0, sz)
+    nw.addData3(0, 0, 1)
+    tw.addData2(0, 0)
+    for j in range(segments + 1):
+        th = 2 * math.pi * j / segments
+        vw.addData3(radius * math.cos(th), radius * math.sin(th), sz)
+        nw.addData3(0, 0, 1)
+        tw.addData2(radius * math.cos(th), radius * math.sin(th))
+    tris = GeomTriangles(Geom.UHStatic)
+    for j in range(segments):
+        a = 2 * j
+        tris.addVertices(a, a + 2, a + 1)
+        tris.addVertices(a + 1, a + 2, a + 3)
+        tris.addVertices(top, top + 1 + j, top + 2 + j)
+    geom = Geom(vdata)
+    geom.addPrimitive(tris)
+    node = GeomNode("cylinder")
+    node.addGeom(geom)
+    return node
+
+
 def _disc(radius: float, segments: int = 40, snap=None) -> GeomNode:
     vdata = GeomVertexData("disc", GeomVertexFormat.getV3n3(), Geom.UHStatic)
     vw, nw = GeomVertexWriter(vdata, "vertex"), GeomVertexWriter(vdata, "normal")
@@ -469,16 +502,29 @@ class Renderer:
 
         # Cushions: six segments with gaps at the pockets.
         cp, mp = spec.corner_pocket_r * 1.15, spec.middle_pocket_r * 1.25
+        if spec.jaws == "rounded" and spec.corner_opening and spec.middle_opening:
+            # Chinese 8-ball: the jaw noses are exactly the opening apart (across the corner
+            # pocket's mouth, along the cushion for the middle).
+            cp, mp = spec.corner_opening / math.sqrt(2), spec.middle_opening / 2
         seg_len = L / 2 - cp - mp
         cushion_rgb = tuple(c * 0.9 for c in look.cloth_rgb)
+        # Rounded jaws (snooker, Chinese 8-ball): each cushion ends in a half-round nose,
+        # so the boxes stop half a cushion width short and a cylinder finishes them.
+        tip = cw / 2 if spec.jaws == "rounded" else 0.0
+
+        def cushion(length, along_x, centre):
+            size = (length - 2 * tip, cw) if along_x else (cw, length - 2 * tip)
+            add(_box(*size, spec.cushion_h, 3), (*centre, 0), cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+            for end in (-1, 1) if tip else ():
+                at = (centre[0] + end * (length / 2 - tip), centre[1]) if along_x else \
+                     (centre[0], centre[1] + end * (length / 2 - tip))
+                add(_cylinder(tip, spec.cushion_h), (*at, 0), cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+
         for sy in (-1, 1):
             for sx in (-1, 1):
-                cx = sx * (mp + seg_len / 2)
-                add(_box(seg_len, cw, spec.cushion_h, 3), (cx, sy * (Wd / 2 + cw / 2), 0),
-                    cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+                cushion(seg_len, True, (sx * (mp + seg_len / 2), sy * (Wd / 2 + cw / 2)))
         for sx in (-1, 1):
-            add(_box(cw, Wd - 2 * cp, spec.cushion_h, 3), (sx * (L / 2 + cw / 2), 0, 0),
-                cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+            cushion(Wd - 2 * cp, False, (sx * (L / 2 + cw / 2), 0))
         # Wooden rails all round.
         add(_box(L + 2 * (cw + rw), rw, rh, 2), (0, Wd / 2 + cw + rw / 2, 0), look.wood_rgb, 40, 0.3)
         add(_box(L + 2 * (cw + rw), rw, rh, 2), (0, -Wd / 2 - cw - rw / 2, 0), look.wood_rgb, 40, 0.3)

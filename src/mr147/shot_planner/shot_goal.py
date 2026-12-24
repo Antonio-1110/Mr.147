@@ -35,6 +35,9 @@ class ShotGoal:
                   planner can look two balls ahead (where must the cue ball stop on the
                   next shot?). None from the call = no next shot (the game is won).
                   None as the field = the game can't say; the planner looks one ball ahead.
+    shots_left:   how many shots it takes to finish from here, this one included, when each
+                  pots one ball. A planner with a perfect arm plays the last few out in full
+                  before choosing. None = the game doesn't say.
     """
 
     targets: frozenset[str]
@@ -44,3 +47,4 @@ class ShotGoal:
     balls_to_clear: Callable[[TableState], Iterable[str]] | None = None
     combination_onto: Callable[[TableState], Iterable[str]] | None = None
     next_goal: "Callable[[ShotResult, TableState], ShotGoal | None] | None" = None
+    shots_left: int | None = None

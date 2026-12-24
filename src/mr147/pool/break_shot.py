@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import ball_id
+from mr147.pool.chinese_eight_ball import ChineseEightBallGame
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.layouts import eight_ball_rack, nine_ball_rack
 from mr147.pool.nine_ball import NineBallGame
@@ -65,6 +66,8 @@ class BreakSettings:
     # Only the versions in SIDE_RAIL_BREAKS (both rails) are judged.
     # "display": always the one break in `display` (no search, same rail every time), for a
     # display robot that should break the same way each time (see pool.break_repeat).
+    # "chinese": CHINESE_BREAK, or CHINESE_TEMPLATE_BREAK when rack_gap says the balls touch
+    # (no search, judged on fresh racks).
     style: str = "grid"
     display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
 
@@ -84,6 +87,19 @@ SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 # SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
 DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
 
+# Chinese 8-ball breaks, from the 2026-12-24 study (today's arm error, rack balls pushing at
+# once, see physics/rack_contact.py): (cue x, cue y, hit in ball radii off the head ball,
+# speed m/s, tip height). The cue ball must start within 16 cm of a long cushion, and an
+# illegal break (under 4 points, see chinese_eight_ball.py) loses the turn.
+# Hand rack: full on the front ball, as hard as we go. 400 racks it was not chosen on, with
+# 0.5 mm gaps: 98% legal, 49% drop a ball. The other hard breaks tried came out at 40-55%, so
+# the pockets decide more than the aim: 45% at 80/85 mm pockets, 63% at 95/105 mm.
+CHINESE_BREAK: tuple[float, float, float, float, float] = (-1.1, 0.48, 0.0, 13.0, 0.0)
+# Template rack (balls touching, gaps of 0.03 mm at most): 400 such racks, 100% legal, 61% drop
+# a ball. Useless on looser racks: 49% at 0.05 mm, 33% at 0.1 mm.
+CHINESE_TEMPLATE_BREAK: tuple[float, float, float, float, float] = (-0.665, 0.535, 0.8, 11.5, -0.05)
+TEMPLATE_GAP = 0.00003  # metres
+
 
 @dataclass(frozen=True)
 class BreakPlan:
@@ -95,7 +111,7 @@ class BreakPlan:
 
 
 def _new_game(game: str):
-    return NineBallGame() if game == "nine" else EightBallGame()
+    return {"nine": NineBallGame, "eight": EightBallGame, "chinese": ChineseEightBallGame}[game]()
 
 
 def _rack(game: str) -> Callable[[random.Random, float], TableState]:
@@ -126,6 +142,9 @@ class BreakPlanner:
             y, offset, speed, height = s.display or DISPLAY_BREAK
             cue_ball = (s.cue_x, y)
             return BreakPlan(cue_ball, self._shot(cue_ball, offset, speed, height), 1.0, 1.0, 1.0)
+        if s.style == "chinese":
+            x, y, offset, speed, height = CHINESE_TEMPLATE_BREAK if s.rack_gap <= TEMPLATE_GAP else CHINESE_BREAK
+            return self._judge((x, y), self._shot((x, y), offset, speed, height), racks)
         tried = []
         if s.style == "side_rail":
             for y, offset, speed, height in SIDE_RAIL_BREAKS:

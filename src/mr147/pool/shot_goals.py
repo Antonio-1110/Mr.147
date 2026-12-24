@@ -13,7 +13,8 @@ It doesn't plan safeties: the robot is meant to clear the rack in one visit.
 import copy
 
 from mr147.physics import ShotResult
-from mr147.pool.balls import ball_id, number_of
+from mr147.pool.balls import EIGHT_BALL, Group, ball_id, number_of
+from mr147.pool.chinese_eight_ball import break_points
 from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
@@ -34,6 +35,7 @@ def outcome_of(result: ShotResult, called_pocket: int | None = None) -> ShotOutc
         pockets={number_of(b): p for b, p in zip(result.potted_ball_ids, result.pockets_entered)},
         cushion_after_contact=result.cushion_after_first_hit,
         called_pocket=called_pocket,
+        break_points=break_points(result),  # only a Chinese 8-ball break looks at it
     )
 
 
@@ -43,8 +45,9 @@ def _legal_first_balls(game: PoolGame) -> frozenset[int]:
     return game.legal_first_balls()
 
 
-def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
+def _goal(game: PoolGame, combinations: bool = False, in_order: bool = False) -> ShotGoal:
     shooter = game.shooter
+    ball_on = game.ball_on() if isinstance(game, NineBallGame) else None
 
     def game_after(result: ShotResult, pocket: int | None) -> PoolGame:
         after = copy.deepcopy(game)
@@ -52,6 +55,10 @@ def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
         return after
 
     def is_success(result: ShotResult, pocket: int) -> bool:
+        if in_order and ball_on is not None:
+            # Every ball in order: only the ball on may drop (no 9 off a combination, no extra balls).
+            if [number_of(b) for b in result.potted_ball_ids if b != "white"] != [ball_on]:
+                return False
         after = game_after(result, pocket)
         if after.last_foul is not None:
             return False
@@ -64,11 +71,16 @@ def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
         return [ball_id(n) for n in _legal_first_balls(after) if ball_id(n) in table_after.positions]
 
     def balls_to_clear(table_after: TableState) -> list[str]:
+        if isinstance(game, EightBallGame) and not game.table_is_open:  # not the other player's balls
+            mine = game.groups[shooter].balls | {EIGHT_BALL}
+            return [b for b in table_after.positions if number_of(b) in mine]
         return [b for b in table_after.positions if b != "white"]
 
     targets = frozenset(ball_id(n) for n in _legal_first_balls(game))
 
     def combination_onto(table: TableState) -> list[str]:
+        if isinstance(game, EightBallGame):  # one of ours off another of ours; never the 8
+            return [b for b in table.positions if b in targets and number_of(b) != EIGHT_BALL]
         # Any ball potted on a legal shot counts in 9-ball, so any ball is worth a combination.
         return [b for b in table.positions if b != "white" and b not in targets]
 
@@ -76,19 +88,40 @@ def _goal(game: PoolGame, combinations: bool = False) -> ShotGoal:
         after = game_after(result, None)
         if after.is_over or after.shooter != shooter:
             return None
-        return _goal(after, combinations)
+        return _goal(after, combinations, in_order)
+
+    shots_left = None
+    if isinstance(game, EightBallGame) and not game.table_is_open:  # our balls, then the 8
+        shots_left = len(game.balls_left_for(shooter)) + 1
 
     return ShotGoal(
         targets, is_success, next_targets, balls_to_clear=balls_to_clear,
-        combination_onto=combination_onto if combinations else None, next_goal=next_goal,
+        combination_onto=combination_onto if combinations and not in_order else None, next_goal=next_goal,
+        shots_left=shots_left,
     )
 
 
-def eight_ball_goal(game: EightBallGame) -> ShotGoal:
-    """Pot one of your own balls (or the 8 into the pocket we aim at) and keep the table."""
-    return _goal(game)
-
-
-def nine_ball_goal(game: NineBallGame, combinations: bool = True) -> ShotGoal:
-    """Pot the lowest ball, or any ball off it (a combination; the 9 wins), and keep the table."""
+def eight_ball_goal(game: EightBallGame, combinations: bool = True) -> ShotGoal:
+    """Pot one of your own balls (or the 8 into the pocket we aim at) and keep the table.
+    A combination is one of your balls potted off another of yours."""
     return _goal(game, combinations)
+
+
+def eight_ball_goals_by_group(game: EightBallGame, combinations: bool = True) -> list[ShotGoal]:
+    """Open table: one goal for taking solids and one for taking stripes (groups with balls left)."""
+    goals = []
+    for group in Group:
+        if group.balls & game.on_table:
+            taken = copy.deepcopy(game)
+            taken.groups = {game.shooter: group, 1 - game.shooter: group.other}
+            goals.append(_goal(taken, combinations))
+    return goals
+
+
+def nine_ball_goal(game: NineBallGame, combinations: bool = True, in_order: bool = False) -> ShotGoal:
+    """Pot the lowest ball, or any ball off it (a combination; the 9 wins), and keep the table.
+
+    in_order: run every ball in order instead: each shot must pot the lowest ball and nothing
+    else, so the 9 only drops last (no combinations, no early 9).
+    """
+    return _goal(game, combinations, in_order)
