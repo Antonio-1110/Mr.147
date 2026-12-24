@@ -91,12 +91,12 @@ DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
 # once, see physics/rack_contact.py): (cue x, cue y, hit in ball radii off the head ball,
 # speed m/s, tip height). The cue ball must start within 16 cm of a long cushion, and an
 # illegal break (under 4 points, see chinese_eight_ball.py) loses the turn.
-# Hand rack: full on the front ball, as hard as we go. 350 racks with 0.5 mm gaps: 99% legal,
-# 50% drop a ball. The other hard breaks tried came out at 40-55%, so the pockets decide more
-# than the aim: 45% at 80/85 mm pockets, 63% at 95/105 mm.
+# Hand rack: full on the front ball, as hard as we go. 400 racks it was not chosen on, with
+# 0.5 mm gaps: 98% legal, 49% drop a ball. The other hard breaks tried came out at 40-55%, so
+# the pockets decide more than the aim: 45% at 80/85 mm pockets, 63% at 95/105 mm.
 CHINESE_BREAK: tuple[float, float, float, float, float] = (-1.1, 0.48, 0.0, 13.0, 0.0)
-# Template rack (balls touching, gaps of 0.03 mm at most): 350 racks, 100% legal, 64% drop a
-# ball. Useless on looser racks: 49% at 0.05 mm, 33% at 0.1 mm.
+# Template rack (balls touching, gaps of 0.03 mm at most): 400 such racks, 100% legal, 61% drop
+# a ball. Useless on looser racks: 49% at 0.05 mm, 33% at 0.1 mm.
 CHINESE_TEMPLATE_BREAK: tuple[float, float, float, float, float] = (-0.665, 0.535, 0.8, 11.5, -0.05)
 TEMPLATE_GAP = 0.00003  # metres
 
