@@ -52,3 +52,15 @@ def test_display_break_plays_the_same_break_every_time():
     planner = BreakPlanner(PhysicsSimulator(POOL_TABLE), "nine", BreakSettings(style="display"))
     a, b = planner.plan(random.Random(1)), planner.plan(random.Random(2))
     assert a == b and a.cue_ball[1] == DISPLAY_BREAK[0]
+
+
+def test_display_break_drops_the_same_ball_when_every_ball_touches():
+    from mr147.physics import PhysicsSimulator
+    from mr147.pool.break_shot import DISPLAY_BREAK
+    from mr147.pool.break_study import Candidate
+    from mr147.pool.table import HEAD_STRING_X, POOL_TABLE
+    physics = PhysicsSimulator(POOL_TABLE)
+    y, aim, speed, height = DISPLAY_BREAK
+    break_ = Candidate(HEAD_STRING_X - 0.03, y, aim, speed, height)
+    outcomes = [br.play_one(physics, break_, br.CONDITIONS["touching"], seed) for seed in range(12)]
+    assert sum(("5", "rt") in zip(o.potted, o.pockets) for o in outcomes) >= 10  # 99% in the study

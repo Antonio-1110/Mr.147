@@ -106,7 +106,8 @@ def main(argv: list[str] | None = None) -> None:
                              "the time on a hand rack; the default centre break about 64%%)")
     parser.add_argument("--display-break", action="store_true",
                         help="display mode: the rack is set up in the same order every time and the robot plays "
-                             "the same break (break_shot.DISPLAY_BREAK) with no search; prints whether racks were "
+                             "the same break (break_shot.DISPLAY_BREAK) with no search, which only repeats with "
+                             "--rack-gap 0.00003 (every ball touching); prints whether racks were "
                              "cleared with the same shots")
     parser.add_argument("--rack-gap", type=float, default=0.0005,
                         help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template, 0.00003 = balls touching)")

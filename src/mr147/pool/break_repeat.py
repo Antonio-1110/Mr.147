@@ -7,6 +7,7 @@ this measures how close each break gets, under a few levels of real-world error:
 
     today     today's arm error, a hand rack (0.5 mm gaps), cue ball placed to 2 mm
     template  today's arm, a racking template (0.1 mm gaps), cue ball placed to 1 mm
+    touching  today's arm, every ball touching (0.03 mm gaps at most), cue ball placed to 1 mm
     precise   a 4x more precise arm, template rack, cue ball placed to 0.5 mm
     perfect   almost no error at all (0.02 mm gaps, a twentieth of today's arm error)
 
@@ -64,6 +65,7 @@ class Conditions:
 CONDITIONS = {
     "today": Conditions("today", 1.0, 0.0005, 0.002),
     "template": Conditions("template", 1.0, 0.0001, 0.001),
+    "touching": Conditions("touching", 1.0, 0.00003, 0.001),
     "precise": Conditions("precise", 0.25, 0.0001, 0.0005),
     "perfect": Conditions("perfect", 0.05, 0.00002, 0.0001),
     # One source of error at a time (the others "perfect"), to see which matters most.

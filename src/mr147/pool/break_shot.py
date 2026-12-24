@@ -102,12 +102,13 @@ TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 KNOWN_BREAKS = {"nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
 
-# The most repeatable break found by pool.break_repeat (2026-12-12): side-rail spot, as
-# SIDE_RAIL_BREAKS, (cue y, hit on the 1 in radii, speed m/s, tip height).
-# That search used the old rack model. With the rack balls pushing at once (2026-12-24, 200
-# racks) it repeats far worse: today's arm drops a ball on 47% and balls stop about 45 cm from
-# their usual spots (was 81% and 10 cm). It needs a new search.
-DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.05, 10.0, -0.15)
+# The most repeatable break found (2026-12-24, realistic rack, about 750 breaks searched): soft,
+# from beside a long rail, as SIDE_RAIL_BREAKS (cue y, hit on the 1 in radii, speed m/s, tip
+# height). It only repeats when EVERY ball touches. Today's arm, unseen racks: with gaps up to
+# 0.03 mm the 5 (the wing ball by the far rail) goes in the same foot corner on 99%, the same
+# balls drop on 90%, the others stop within about 6 cm and the cue ball within 20 cm. The 5
+# drops on 89% at 0.05 mm, 45-50% at 0.1 mm. On hand racks (0.5 mm) no break repeats.
+DISPLAY_BREAK: tuple[float, float, float, float] = (0.59, -0.2, 3.5, -0.25)
 
 # Chinese 8-ball breaks, from the 2026-12-24 study (today's arm error, rack balls pushing at
 # once, see physics/rack_contact.py): (cue x, cue y, hit in ball radii off the head ball,
