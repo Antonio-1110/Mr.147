@@ -235,9 +235,13 @@ both read them. To try a measured table: `pool.play --game chinese --pockets 84,
 **Chinese 8-ball (heyball).** `--game chinese` plays the WPA/IHPA heyball rules
 (`pool/chinese_eight_ball.py`): the ball hit first decides the group, the 8 needs no
 call, and the break starts within 16 cm of a long cushion and must score 4 points (a
-point per ball sent back over the head string, a point per ball potted). The robot's
-break hits the second-row ball nearly full at 13 m/s: with today's arm error 93% are
-legal and about half drop a ball (`pool.break_study --game chinese`).
+point per ball sent back over the head string, a point per ball potted). The robot
+breaks full on the front ball at 13 m/s: with today's arm error 99% are legal and about
+half drop a ball. With every ball touching (`--rack-gap 0.00003`) it plays another
+break that drops one 64% of the time. On this table the rack takes the break with all
+its balls pushing on each other at once (`physics/rack_contact.py`), which matches
+professional 8-ball break numbers; the other games still use pooltool's one pair at a
+time (`GameTable.rack_contact`).
 
     uv run python -m mr147.pool.play --game chinese --seed 400 --racks 10 --perfect-hardware --keep-going-after-break
 

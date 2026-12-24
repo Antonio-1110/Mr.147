@@ -77,7 +77,7 @@ def test_goal_only_wants_our_own_balls():
 
 
 def test_chinese_break_starts_where_the_rules_allow_and_is_usually_legal():
-    planner = BreakPlanner(PhysicsSimulator(CHINESE_TABLE), "chinese", BreakSettings(style="second_ball", racks=10))
+    planner = BreakPlanner(PhysicsSimulator(CHINESE_TABLE), "chinese", BreakSettings(style="chinese", racks=10))
     plan = planner.plan(random.Random(1))
     x, y = plan.cue_ball
     assert x < HEAD_STRING_X and MIN_BREAK_Y <= abs(y)

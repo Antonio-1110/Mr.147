@@ -15,11 +15,15 @@ import math
 from dataclasses import dataclass, field
 
 import attrs
+import numpy as np
 import pooltool as pt
+from pooltool.evolution.event_based import simulate as pt_loop
+from pooltool.objects.ball.datatypes import BallState
 from pooltool.objects import PocketTableSpecs, SnookerTableSpecs
 
 from mr147.game_table import GameTable, Position
 from mr147.interfaces.cue_arm import Shot
+from mr147.physics.rack_contact import push_apart
 from mr147.snooker.table import SNOOKER_TABLE
 from mr147.table_memory.table_state import TableState
 
@@ -76,6 +80,10 @@ def to_pooltool_direction(direction_deg: float) -> float:
     return (90.0 - direction_deg) % 360
 
 
+# A rack counts as tight when at least this many pairs of balls are this close (metres):
+# a 9-ball rack has 16 touching pairs, 15 balls have 30.
+TIGHT_RACK_CONTACTS = 12
+TIGHT_GAP = 0.0015
 MAX_EVENTS = 1000  # per shot; see PhysicsSimulator._run
 
 
@@ -209,12 +217,68 @@ class PhysicsSimulator:
             b=shot.height,
         )
         system = pt.System(cue=cue, table=self.pooltool_table, balls=balls)
+        if self.table.rack_contact == "together" and self._has_tight_rack(table):
+            self._simulate_break(system)
+            return system
         # A ball can get trapped bouncing between two rounded jaws (tight Chinese 8-ball
         # pockets), and pooltool then never finishes. The longest of 300 hard 15-ball breaks
         # took 223 events, so stop at MAX_EVENTS, leave the trapped ball in the jaws and
         # mark the result `cut_short`.
         pt.simulate(system, inplace=True, max_events=MAX_EVENTS)
         return system
+
+    def _has_tight_rack(self, table: TableState) -> bool:
+        """Are most of a rack's balls still touching (or as good as)?"""
+        reach = self.table.ball_diameter + TIGHT_GAP
+        spots = [p for b, p in table.positions.items() if b != self.table.cue_ball]
+        return sum(math.dist(p, q) < reach for i, p in enumerate(spots) for q in spots[:i]) >= TIGHT_RACK_CONTACTS
+
+    def _simulate_break(self, system: pt.System) -> None:
+        """pt.simulate(), except that the cue ball's first hit on the balls is worked out with
+        every ball pushing at once (rack_contact.py). The same steps as pooltool 0.5.0's loop."""
+        cue_id, engine = self.table.cue_ball, pt_loop.DEFAULT_ENGINE
+        system.reset_history()
+        system._update_history(pt.events.null_event(time=0))
+        strike = pt.events.stick_ball_collision(stick=system.cue, ball=system.balls[cue_id], time=0, set_initial=True)
+        engine.resolver.resolve(system, strike)
+        system._update_history(strike)
+
+        pushed = False
+        transitions, collisions = pt_loop.TransitionCache.create(system), pt_loop.CollisionCache.create()
+        for _ in range(MAX_EVENTS + 1):
+            event = pt_loop.get_next_event(system, transition_cache=transitions, collision_cache=collisions)
+            if event.time == math.inf:
+                system._update_history(pt.events.null_event(time=system.t))
+                return
+            pt_loop._evolve(system, event.time - system.t)
+            if event.event_type == pt.EventType.BALL_BALL and not pushed:
+                pushed = True
+                self._push_rack_apart(system, event)
+                # Every ball may have moved: what pooltool had worked out ahead is out of date.
+                transitions, collisions = pt_loop.TransitionCache.create(system), pt_loop.CollisionCache.create()
+            else:
+                engine.resolver.resolve(system, event)
+                transitions.update(event)
+                collisions.invalidate(event)
+                system._update_history(event)
+        system.stop_balls()
+
+    def _push_rack_apart(self, system: pt.System, first_hit) -> None:
+        balls = list(system.balls.values())
+        for agent in first_hit.agents:
+            agent.set_initial(system.balls[agent.id])
+        positions, velocities, spins = (np.array([b.state.rvw[k] for b in balls]) for k in range(3))
+        took = push_apart(positions, velocities, spins, self.table.ball_radius, self._ball_params["m"],
+                          self._ball_params["e_b"], self.table.length / 2, self.table.width / 2,
+                          (self.table.width / 2, self.table.length / 2))
+        now = system.t + took
+        for ball, position, velocity, spin in zip(balls, positions, velocities, spins):
+            moving = np.any(velocity) or np.any(spin)
+            ball.state = BallState(np.array([position, velocity, spin]),
+                                   pt.constants.sliding if moving else ball.state.s, now)
+        for agent in first_hit.agents:
+            agent.set_final(system.balls[agent.id])
+        system._update_history(attrs.evolve(first_hit, time=now))
 
     def _read_result(self, system: pt.System, cue_ball_start: Position) -> ShotResult:
         cue_id = self.table.cue_ball

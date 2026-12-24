@@ -89,6 +89,7 @@ def chinese_table(corner_opening: float = CHINESE_CORNER_POCKET_OPENING,
         middle_pocket_opening=middle_opening,
         simulator_style="pool",
         jaws="rounded",
+        rack_contact="together",
     )
 
 

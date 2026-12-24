@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> None:
                              "the same break (break_shot.DISPLAY_BREAK) with no search; prints whether racks were "
                              "cleared with the same shots")
     parser.add_argument("--rack-gap", type=float, default=0.0005,
-                        help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template)")
+                        help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template, 0.00003 = balls touching)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     args = parser.parse_args(argv)
@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> None:
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
         if rules == "chinese":  # one fixed break, legal under the heyball rules
-            break_settings = BreakSettings(style="second_ball")
+            break_settings = BreakSettings(style="chinese", rack_gap=args.rack_gap)
         elif args.display_break:
             break_settings = BreakSettings(style="display")
         elif args.side_rail_break:
