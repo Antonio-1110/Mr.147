@@ -48,9 +48,13 @@ What it does not do yet:
 
 - It only reaches about 1 in 4 random shots: those with a cushion fairly close behind
   the cue ball. There is no rest and no leaning over the table.
-- The planner is not told which shots are out of reach.
+- The planner is not told which shots are out of reach, and the game robots don't handle
+  a refused shot yet, so this is not part of a full frame.
+- Side spin shots that need the cue raised are refused.
 - Walking to the stance and moving the arms there is not simulated. The robot starts there.
-- The accuracy numbers assume a perfectly measured robot. A real one has to be calibrated.
+- The accuracy is a best case: the controller knows the simulated robot exactly, with no
+  sensor noise or delay. Add `--joint-friction 0.5` (friction it doesn't know about) and
+  the aim and tip position get clearly worse. A real robot has to be calibrated.
 
 ## Ball vision: training pictures from the simulator
 

@@ -19,7 +19,6 @@ import numpy as np
 from mr147.physics import PhysicsSimulator
 from mr147.robot_body.body import RobotBody
 from mr147.robot_body.cue_arm import RobotCueArm
-from mr147.robot_body.cue_pose import ball_centre
 from mr147.robot_body.stroke import aim_error_deg
 from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
 from mr147.snooker.balls import Colour
@@ -39,10 +38,13 @@ def plan_shot(physics: PhysicsSimulator, table: TableState):
 
 def save_pictures(body: RobotBody, stroke, pose, table: TableState, folder: Path) -> None:
     """Three views of the robot taking aim, and one of the backswing."""
+    body.set_balls(table)
+    colours = {"white": [1, 1, 1, 1], "black": [0.05, 0.05, 0.05, 1], "red": [0.8, 0.05, 0.05, 1]}
     model, data = body.model, body.data
+    for i, ball_id in enumerate(table.positions):
+        model.geom(f"ball_{i}").rgba = colours[ball_id.split("_")[0]]
     renderer = mujoco.Renderer(model, height=480, width=640)
     aim = pose.shot.direction_deg
-    colours = {"white": [1, 1, 1, 1], "black": [0.05, 0.05, 0.05, 1], "red": [0.8, 0.05, 0.05, 1]}
     moments = {"address": 0.1, "backswing": 0.9, "follow_through": float(stroke.times[-1])}
     folder.mkdir(parents=True, exist_ok=True)
     from PIL import Image
@@ -58,13 +60,6 @@ def save_pictures(body: RobotBody, stroke, pose, table: TableState, folder: Path
             camera.lookat[:] = [pose.ball_centre[0] - 0.4 * pose.axis[0], pose.ball_centre[1] - 0.4 * pose.axis[1], 1.0]
             camera.azimuth, camera.elevation, camera.distance = azimuth, elevation, distance
             renderer.update_scene(data, camera)
-            scene = renderer.scene
-            for ball_id, position in table.positions.items():
-                geom = scene.geoms[scene.ngeom]
-                mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_SPHERE, [body.table.ball_diameter / 2, 0, 0],
-                                    ball_centre(position, body.table), np.eye(3).ravel(),
-                                    np.array(colours[ball_id.split("_")[0]], dtype=np.float32))
-                scene.ngeom += 1
             Image.fromarray(renderer.render()).save(folder / f"{moment}_{view}.png")
     renderer.close()
 
@@ -72,6 +67,8 @@ def save_pictures(body: RobotBody, stroke, pose, table: TableState, folder: Path
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pictures", type=Path, help="save pictures of the robot playing into this folder")
+    parser.add_argument("--joint-friction", type=float, default=0.0,
+                        help="friction in every joint (N m) that the robot's controller doesn't know about")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
 
@@ -84,7 +81,7 @@ def main(argv: list[str] | None = None) -> None:
 
     simulated = SimulatedTable(LAYOUT, physics, cue_arm_error=None, camera_error_m=0.0)
     body = RobotBody(physics.table)
-    arm = RobotCueArm(body, lambda: simulated.true_table, simulated)
+    arm = RobotCueArm(body, lambda: simulated.true_table, simulated, joint_friction=args.joint_friction)
     arm.play(plan.shot)
 
     reach, stroke, result = arm.last_reach, arm.last_stroke, simulated.last_result

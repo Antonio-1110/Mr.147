@@ -56,7 +56,7 @@ def test_a_ball_just_behind_the_cue_ball_raises_the_cue():
     assert blocked is None or blocked.shot.elevation_deg > clear.shot.elevation_deg
 
 
-@pytest.mark.parametrize("shot", [Shot(95, 0.8), Shot(95, 2.0, side=0.2, height=-0.3)])
+@pytest.mark.parametrize("shot", [Shot(95, 0.8), Shot(95, 2.0, height=-0.3)])
 def test_the_robot_plays_the_shot_it_was_asked_for(body, shot):
     table = only_cue_ball(-1.45, -0.35)
     table_side = Records()
@@ -104,6 +104,38 @@ def test_a_ball_in_the_middle_of_the_table_is_out_of_reach(body):
     with pytest.raises(CannotPlayShot):
         arm.play(Shot(0, 1.0))
     assert table_side.shots == []
+
+
+def test_a_ball_the_robot_would_hit_is_noticed(body):
+    reach = RobotCueArm(body, lambda: only_cue_ball(-1.45, -0.35), Records()).can_play(Shot(95, 1.0))
+    body.place(reach.stance.base)
+    body.set_angles(reach.stance.angles)
+    # Put a ball where the bridge hand is.
+    (x, y, _), _ = body.point("bridge")
+    body.set_balls(TableState({"white": (-1.45, -0.35), "red_01": (x, y)}))
+    assert "red_01" in body.collision(reach.stance.angles)
+    body.set_balls(None)
+
+
+def test_the_whole_played_path_is_clear(body):
+    table = only_cue_ball(-1.45, -0.35)
+    reach = RobotCueArm(body, lambda: table, Records()).can_play(Shot(95, 1.0))
+    body.place(reach.stance.base)
+    body.set_balls(table)
+    for travel, angles in zip(reach.stance.travels, reach.stance.path):
+        assert travel > 0 or body.collision(angles) is None, travel
+
+
+def test_a_wrong_idea_of_where_the_ball_is_shows_up_in_the_shot(body):
+    believed, true = only_cue_ball(-1.45, -0.35), only_cue_ball(-1.447, -0.35)
+    table_side = Records()
+    RobotCueArm(body, lambda: believed, table_side, true_table=lambda: true).play(Shot(95, 1.0))
+    assert abs(table_side.shots[0].side) > 0.05
+
+
+def test_side_spin_that_needs_a_raised_cue_is_refused(body):
+    reach = RobotCueArm(body, lambda: only_cue_ball(-1.45, -0.35), Records()).can_play(Shot(95, 1.0, side=0.3))
+    assert not reach.ok and "side spin" in reach.reason
 
 
 def test_a_stroke_too_fast_for_the_joints_is_refused(body):

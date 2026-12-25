@@ -11,7 +11,6 @@ from mr147.robot_body.body import ADDRESS_GAP, BACKSWING, FOLLOW_THROUGH, RobotB
 from mr147.robot_body.cue_pose import CuePose, shot_from_tip
 
 TIME_STEP = 0.0005
-PLAN_STEP = 0.01
 CRUISE = 0.03  # the last few cm before the ball are at a steady speed
 STIFFNESS, DAMPING = 2500.0, 100.0  # controller gains (per second squared, per second)
 
@@ -68,38 +67,33 @@ class StrokeResult:
     contact_time: float | None
 
 
-def joint_path(body: RobotBody, stance: Stance, pose: CuePose, speed: float) -> tuple[np.ndarray, np.ndarray]:
-    """Joint angles over time for the stroke: only the grip arm moves."""
-    body.place(stance.base)
+def joint_path(stance: Stance, speed: float) -> tuple[np.ndarray, np.ndarray]:
+    """Joint angles over time: the stance's checked path, timed with the stroke profile."""
     pieces = stroke_profile(speed)
-    total = sum(p[0] for p in pieces)
-    # Solve at points spaced evenly along the cue, then time them with the profile.
-    travels = np.arange(-BACKSWING, FOLLOW_THROUGH + PLAN_STEP / 2, PLAN_STEP)
-    solved, angles = [], None
-    for travel in travels:
-        angles = body.solve(stance.angles if angles is None else angles, body.description.grip_arm,
-                            grip=(pose.tip(travel), pose.axis))
-        if angles is None:
-            raise ValueError(f"no arm pose with the tip {travel:.2f} m from the ball")
-        solved.append(angles)
-    solved = np.array(solved)
-    times = np.arange(0.0, total, TIME_STEP)
+    times = np.arange(0.0, sum(p[0] for p in pieces), TIME_STEP)
     wanted = np.array([travel_at(pieces, t) for t in times])
-    path = np.column_stack([np.interp(wanted, travels, solved[:, j]) for j in range(solved.shape[1])])
+    path = np.column_stack([np.interp(wanted, stance.travels, stance.path[:, j]) for j in range(stance.path.shape[1])])
     return times, path
 
 
-def speed_use(body: RobotBody, times: np.ndarray, path: np.ndarray) -> float:
+def speed_use(body: RobotBody, path: np.ndarray) -> float:
     """The fastest any joint has to turn along `path`, as a share of its limit."""
     # Averaged over 10 ms: the path is made of straight bits with corners between them.
     steps = round(0.01 / TIME_STEP)
     return float(np.max(np.abs(path[steps:] - path[:-steps]) / (steps * TIME_STEP) / body.speed_limit))
 
 
-def swing(body: RobotBody, stance: Stance, pose: CuePose) -> StrokeResult:
-    """Drive the motors along the stroke and watch the tip."""
+def swing(body: RobotBody, stance: Stance, pose: CuePose, true_ball: np.ndarray | None = None,
+          joint_friction: float = 0.0) -> StrokeResult:
+    """Drive the motors along the stroke and watch the tip.
+
+    true_ball:      where the cue ball really is, if not where the robot believes (pose.ball_centre).
+    joint_friction: friction in every joint (N m) that the controller doesn't know about.
+    """
     speed = pose.shot.speed
-    times, wanted = joint_path(body, stance, pose, speed)
+    body.place(stance.base)
+    times, wanted = joint_path(stance, speed)
+    ball = pose.ball_centre if true_ball is None else true_ball
     # Smooth velocity and acceleration targets (the path is made of straight bits).
     window = np.ones(21) / 21
 
@@ -112,11 +106,14 @@ def swing(body: RobotBody, stance: Stance, pose: CuePose) -> StrokeResult:
     acceleration = smoothed(np.gradient(velocity, TIME_STEP, axis=0))
 
     model, data = body.model, body.data
+    friction_before = model.dof_frictionloss.copy()
+    model.dof_frictionloss[:] = joint_friction
     model.opt.timestep = TIME_STEP
-    model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT  # checked beforehand
+    model.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT  # the path was checked for collisions when the stance was chosen
     try:
         mujoco.mj_resetData(model, data)
         data.qpos[:] = wanted[0]
+        body._place_balls(data)
         mujoco.mj_forward(model, data)
         bridge_start = body.point("bridge")[0]
         mass = np.zeros(model.nv)  # inertia matrix times the wanted acceleration
@@ -146,11 +143,12 @@ def swing(body: RobotBody, stance: Stance, pose: CuePose) -> StrokeResult:
                 share = -last_travel / (travel - last_travel)
                 at_contact = last_tip + share * (tip - last_tip)
                 tip_velocity = (tip - last_tip) / TIME_STEP
-                played = shot_from_tip(at_contact, tip_velocity, axis, pose.ball_centre, body.table.ball_diameter / 2)
+                played = shot_from_tip(at_contact, tip_velocity, axis, ball, body.table.ball_diameter / 2)
                 contact_time = float(t)
             last_tip, last_travel = tip, travel
     finally:
         model.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
+        model.dof_frictionloss[:] = friction_before
     return StrokeResult(played, times, history, peak_speed, peak_torque, moved, off, contact_time)
 
 
