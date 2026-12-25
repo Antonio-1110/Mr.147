@@ -31,6 +31,8 @@ mr147-locate-check = "mr147.vision.locate_check:main"
 # Only needed to train or run the YOLO detector: uv sync --extra train
 # torch/torchvision are listed so Windows can take them from the CUDA index below.
 train = ["ultralytics>=8.3", "torch>=2.4", "torchvision>=0.19"]
+# Only needed for the simulated robot body (mr147.robot_body): uv sync --extra robot
+robot = ["mujoco>=3.3"]
 
 [dependency-groups]
 dev = ["pytest>=8"]

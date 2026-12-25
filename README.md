@@ -31,6 +31,31 @@ The overnight run is `scripts\overnight_pool.ps1` (batch sizes set for a 12 GB R
     powershell -ExecutionPolicy Bypass -File scripts\overnight_pool.ps1
     powershell -ExecutionPolicy Bypass -File scripts\overnight_pool.ps1 -SkipGen -SkipDetector   # only the reader
 
+## The robot body (simulation)
+
+A simple two-armed robot plays a planned snooker shot in the MuJoCo simulator:
+
+    uv run --extra robot python -m mr147.robot_body.play_one_shot
+    uv run --extra robot python -m mr147.robot_body.play_one_shot --pictures out/   # see it
+
+The planner never sees the robot. It says what the cue must do (direction, speed,
+tip position, cue tilt) and `mr147/robot_body` works out how this robot does it.
+The robot is described in `robot_body/two_arm.urdf`. The layer above only relies on
+four named points: `grip`, `bridge`, `camera` and `cue_tip`. To try another robot,
+give `BodyDescription` its URDF and joint names.
+
+What it does not do yet:
+
+- It only reaches about 1 in 4 random shots: those with a cushion fairly close behind
+  the cue ball. There is no rest and no leaning over the table.
+- The planner is not told which shots are out of reach, and the game robots don't handle
+  a refused shot yet, so this is not part of a full frame.
+- Side spin shots that need the cue raised are refused.
+- Walking to the stance and moving the arms there is not simulated. The robot starts there.
+- The accuracy is a best case: the controller knows the simulated robot exactly, with no
+  sensor noise or delay. Add `--joint-friction 0.5` (friction it doesn't know about) and
+  the aim and tip position get clearly worse. A real robot has to be calibrated.
+
 ## Ball vision: training pictures from the simulator
 
 The robot sees the table like a player does: cameras at head height, walking
