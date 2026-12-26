@@ -27,10 +27,12 @@ from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import describe, number_of
 from mr147.pool.simulated_table import SimulatedPoolTable
+from mr147.pool.table import CLOTH_HEIGHT
 from mr147.shot_planner.shot_planner import PlannedShot
 from mr147.table_memory.table_state import TableState
 
-CLOTH_HEIGHT = 0.78  # metres from the floor to the cloth (vision.table.POOL)
+
+MOTION_FPS = 120.0  # balls at 3 m/s move 25 mm a frame, so they visibly touch before they part
 
 POCKET_NAMES = {  # by position, for people (x along the table, y across; the break is from x < 0)
     (-1, -1): "bottom-left corner", (0, -1): "bottom side", (1, -1): "bottom-right corner",
@@ -49,7 +51,7 @@ def _xy(p) -> list[int]:
 
 @dataclass
 class Event:
-    kind: str  # "look", "plan", "place", "shot"
+    kind: str  # "look", "plan", "place", "body", "shot"
     data: dict = field(default_factory=dict)
 
 
@@ -59,9 +61,15 @@ class Timeline:
         self.ball_set = ball_set
         self.title = title
         self.events: list[Event] = []
+        self.on_event = lambda event: None  # told about each event as it happens (pool.live)
         self._table: SimulatedPoolTable | None = None
         self._pending_plan: PlannedShot | None = None
+        self.robot: dict | None = None  # how to draw the robot body, if one plays (robot_body.rack_arm)
         self.colours: dict[str, str] = {}  # the rendered hall's cloth and rail, so the page matches the pictures
+
+    def _add(self, event: Event) -> None:
+        self.events.append(event)
+        self.on_event(event)
 
     # ---- hooks ---------------------------------------------------------------------------
 
@@ -87,7 +95,7 @@ class Timeline:
     def watch_table(self, table: SimulatedPoolTable):
         """The simulated table as cue arm and hand: notes each shot's motion and each ball placed."""
         if not table.motion_fps:
-            table.motion_fps = 30.0
+            table.motion_fps = MOTION_FPS
         self._table = table
         timeline = self
 
@@ -102,7 +110,7 @@ class Timeline:
 
             def place_ball(self, ball, position) -> None:
                 table.place_ball(ball, position)
-                timeline.events.append(Event("place", {"ball": ball, "at": _xy(position)}))
+                timeline._add(Event("place", {"ball": ball, "at": _xy(position)}))
 
         return _Watched()
 
@@ -140,6 +148,15 @@ class Timeline:
             return watched
         return _Watched()
 
+    def with_body(self, arm, true_table):
+        """The robot body swings the cue where it can reach (needs the `robot` extra). Wraps a cue arm."""
+        from mr147.robot_body.body import RobotBody
+        from mr147.robot_body.rack_arm import BodyWhenItReaches, drawing_of
+
+        body = RobotBody(self.physics.table)
+        self.robot = drawing_of(body)
+        return BodyWhenItReaches(body, true_table, arm, lambda swing: self._add(Event("body", swing)))
+
     # ---- recording -----------------------------------------------------------------------
 
     def _on_look(self, eyes, frame, new_turn: bool, reasons: list[str] | None = None) -> None:
@@ -169,7 +186,7 @@ class Timeline:
             if reasons == ["lining up the shot"]:
                 for p in data["pictures"]:
                     p["why"] = "line up"
-        self.events.append(Event("look", data))
+        self._add(Event("look", data))
 
     @staticmethod
     def _picture(record) -> dict:
@@ -190,31 +207,32 @@ class Timeline:
     def _on_plan(self, table: TableState, plan: PlannedShot | None) -> None:
         self._pending_plan = plan
         if plan is None:
-            self.events.append(Event("plan", {"none": True}))
+            self._add(Event("plan", {"none": True}))
             return
         if plan.push_out:
-            self.events.append(Event("plan", {
+            self._add(Event("plan", {
                 "what": "Push out: nothing to pot after the break, so roll the cue ball to a spot that has one",
                 "target": None, "onto": None, "pocket": None, "chance": 1.0,
                 "next": round(plan.position_quality, 2), "speed": round(plan.shot.speed, 2), "spin": "centre",
                 "path": [_xy(p) for p in plan.cue_ball_path], "stop": _xy(plan.cue_ball_stops_at), "push_out": True,
             }))
             return
-        pocket = self.physics.pockets[plan.pocket]
+        pocket = self.physics.pockets[plan.drops_in]
         target = describe(number_of(plan.target), self.ball_set)
         if plan.combination_onto:
             what = f"Combination: hit the {target} into the {describe(number_of(plan.combination_onto), self.ball_set)}"
-        elif plan.kind == "bank":
+        elif plan.kind != "kick" and plan.off_a_cushion:
             what = f"Bank the {target} off a cushion"
         elif plan.kind == "kick":
             what = f"Kick (cue ball off a cushion first): pot the {target}"
         else:
             what = f"Pot the {target}"
-        self.events.append(Event("plan", {
+        self._add(Event("plan", {
             "what": f"{what}, {pocket_name(pocket)} pocket",
             "target": plan.target,
             "onto": plan.combination_onto,
             "pocket": _xy(pocket),
+            "ball_path": [_xy(p) for p in plan.potted_ball_path],
             "chance": round(plan.chance_of_potting, 2),
             "next": round(plan.chance_break_continues, 2),
             "speed": round(plan.shot.speed, 2),
@@ -229,7 +247,7 @@ class Timeline:
         balls = sorted(before.positions)
         # One row per frame: every ball's x, y in mm, or null once it is down.
         rows = [[_xy(f[b]) if b in f else None for b in balls] for f in frames]
-        self.events.append(Event("shot", {
+        self._add(Event("shot", {
             "balls": balls,
             "frames": rows,
             "potted": list(result.potted_ball_ids),
@@ -246,6 +264,8 @@ class Timeline:
             "ball_set": self.ball_set,
             "colours": self.colours,
             "summary": summary,
+            "fps": self._table.motion_fps if self._table else MOTION_FPS,
+            "robot": self.robot,
             "table": {"length": round(t.length * 1000), "width": round(t.width * 1000),
                       "ball_r": round(t.ball_radius * 1000, 2),
                       "pockets": [_xy(p) for p in self.physics.pockets],
@@ -256,11 +276,17 @@ class Timeline:
             "events": [{"kind": e.kind, **e.data} for e in self.events],
         }
 
-    def write(self, path: str | Path, summary: str = "") -> Path:
+    def page(self, summary: str = "", live: int | None = None) -> str:
+        """The page as HTML. live=rack number: with no events in it; it asks the live server for them."""
         from mr147.pool.replay_page import PAGE
 
+        data = self.to_json(summary)
+        if live is not None:
+            data.update(events=[], live=live)
+        return PAGE.replace("__DATA__", json.dumps(data, separators=(",", ":")).replace("</", "<\\/"))
+
+    def write(self, path: str | Path, summary: str = "") -> Path:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = json.dumps(self.to_json(summary), separators=(",", ":"))
-        path.write_text(PAGE.replace("__DATA__", data.replace("</", "<\\/")), encoding="utf-8")
+        path.write_text(self.page(summary), encoding="utf-8")
         return path

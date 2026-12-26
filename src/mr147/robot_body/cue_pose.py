@@ -13,7 +13,6 @@ from mr147.interfaces.cue_arm import Shot
 from mr147.table_memory.table_state import TableState
 
 # Heights and widths the planner never needed. Typical full-size snooker values: measure yours.
-BED_HEIGHT = 0.865  # floor to cloth
 RAIL_HEIGHT = 0.040  # top of the cushion rail above the cloth
 RAIL_WIDTH = 0.16  # cushion face to the outside edge of the table
 
@@ -50,7 +49,7 @@ def cue_axes(direction_deg: float, elevation_deg: float) -> tuple[np.ndarray, np
 
 
 def ball_centre(position: tuple[float, float], table: GameTable) -> np.ndarray:
-    return np.array([position[0], position[1], BED_HEIGHT + table.ball_diameter / 2])
+    return np.array([position[0], position[1], table.cloth_height + table.ball_diameter / 2])
 
 
 def _line(shot: Shot, centre: np.ndarray, radius: float):
@@ -83,7 +82,7 @@ def _clears_everything(shot: Shot, table_state: TableState, table: GameTable) ->
     flat = math.cos(math.radians(shot.elevation_deg))
     to_cushion = distance_to_cushion(table_state.positions[table.cue_ball], shot.direction_deg, table)
     s = max(0.0, to_cushion - radius) / flat  # metres back from the tip along the cue
-    if (tip - s * axis)[2] < BED_HEIGHT + RAIL_HEIGHT + SHAFT_RADIUS + CLEARANCE:
+    if (tip - s * axis)[2] < table.cloth_height + RAIL_HEIGHT + SHAFT_RADIUS + CLEARANCE:
         return False
 
     # Other balls behind the cue ball.

@@ -49,6 +49,7 @@ The robot then plays only this one shot, looks at the table again and plans the
 next one (plan a little ahead, play one, replan).
 """
 
+import math
 import random
 from dataclasses import dataclass, field, replace
 
@@ -215,6 +216,17 @@ class PlannedShot:
     # Two balls ahead: from where the cue ball stops, the best next shot's
     # (chance it goes in x chance of potting the ball after). None = not looked at.
     two_ahead: float | None = None
+    # Where the simulated ball really went. A shot found while trying for `pocket` can drop the ball
+    # in another one; where the rules don't call pockets that is just as good, so it may be chosen.
+    # Say, draw and check these, not the pocket that was tried for.
+    drops_in: int | None = None  # index into PhysicsSimulator.pockets
+    potted_ball_path: tuple[Position, ...] = ()  # the potted ball's way there: start, each bounce, pocket
+
+    @property
+    def off_a_cushion(self) -> bool:
+        """Does the potted ball bounce on the way (more than a touch of the pocket's own jaws)?"""
+        pocket = self.potted_ball_path[-1] if self.potted_ball_path else (0.0, 0.0)
+        return any(math.dist(p, pocket) > 0.2 for p in self.potted_ball_path[1:-1])
 
     @property
     def potted_ball(self) -> str:
@@ -1011,5 +1023,18 @@ class ShotPlanner:
             combination_onto=candidate.pot.combination_onto,
             kind=candidate.pot.kind,
             cushion_point=candidate.pot.cushion_point,
+            drops_in=self._drops_in(candidate),
+            potted_ball_path=self._potted_ball_path(table, candidate),
         )
+
+    def _drops_in(self, candidate: _Candidate) -> int:
+        result = candidate.result
+        return dict(zip(result.potted_ball_ids, result.pockets_entered))[candidate.pot.potted_ball]
+
+    def _potted_ball_path(self, table: TableState, candidate: _Candidate) -> tuple[Position, ...]:
+        ball = candidate.pot.potted_ball
+        bounces = [where for what, where, _ in candidate.result.first_ball_path[1:] if what in ("cushion", "ball")]
+        if candidate.result.first_ball_hit != ball:
+            bounces = []  # a combination: only the first ball's bounces are known
+        return (table.positions[ball], *bounces, self.physics.pockets[self._drops_in(candidate)])
 

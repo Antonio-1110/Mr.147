@@ -137,3 +137,49 @@ def test_tuned_bank_goes_in_where_the_mirror_aim_misses(pool_physics):
                   if o.pocket == plan.pocket)
     untuned = pool_physics.simulate(table, type(plan.shot)(mirror.aim_direction_deg, plan.shot.speed))
     assert "1" not in untuned.potted_ball_ids
+
+
+def test_plan_says_which_pocket_the_ball_really_goes_to(pool_physics):
+    """Rack 305: "bank the 7 into the bottom-right", and it went straight into the bottom-left.
+
+    A shot tried for a bank can turn out to be a plain pot into another pocket. In 9-ball that
+    counts, but the plan must say so.
+    """
+    table = TableState({"white": (0.464, -0.051), "7": (-0.474, -0.401), "8": (-0.084, 0.238), "9": (0.931, -0.415)})
+    game = NineBallGame()
+    game.is_break, game.on_table = False, {7, 8, 9}
+    goal, planner = nine_ball_goal(game), ShotPlanner(pool_physics, QUICK)
+    straight = planner.plan_for(table, goal)
+    assert (straight.kind, straight.pocket) == ("pot", straight.drops_in)
+
+    bank = next(o for o in geo.all_bank_options(table, ["7"], pool_physics.pockets, POOL_TABLE)
+                if o.pocket != straight.pocket)
+    found = planner._try_shot(table, bank, straight.shot, goal)  # the straight pot, found while trying for the bank
+    plan = planner._stress_test(table, found, goal, None, replays=0, retune=False)
+    assert plan.pocket == bank.pocket
+    assert plan.drops_in == straight.drops_in
+    assert plan.potted_ball_path == (table.positions["7"], pool_physics.pockets[straight.drops_in])
+    assert not plan.off_a_cushion
+
+
+def test_a_real_bank_is_drawn_off_its_cushion(pool_physics):
+    table = TableState({"white": (-0.6, -0.5), "1": (-0.5, -0.2)})
+    planner = ShotPlanner(pool_physics, QUICK)
+    goal = nine_ball_goal(_one_ball_game())
+    planner.plan_for(table, goal)  # sets it up for this table
+    for bank in geo.all_bank_options(table, ["1"], pool_physics.pockets, POOL_TABLE):
+        for found in planner._shots_that_pot(table, [bank], goal):
+            plan = planner._stress_test(table, found, goal, None, replays=0, retune=False)
+            if plan.off_a_cushion and plan.drops_in == bank.pocket:
+                bounce = plan.potted_ball_path[1]
+                near_x = POOL_TABLE.length / 2 - abs(bounce[0])
+                near_y = POOL_TABLE.width / 2 - abs(bounce[1])
+                assert min(near_x, near_y) < 0.04  # a ball's radius from the cushion
+                return
+    pytest.fail("no bank found")
+
+
+def _one_ball_game():
+    game = NineBallGame()
+    game.is_break, game.on_table = False, {1, 9}
+    return game

@@ -27,6 +27,7 @@ class GameTable:
     # How a tight rack takes the break: "together" (physics/rack_contact.py: closer to real breaks;
     # both pool tables) or "one_by_one" (pooltool's own way, what the snooker breaks were tuned on).
     rack_contact: str = "one_by_one"
+    cloth_height: float = 0.865  # floor to cloth: only a robot body needs it (snooker's; pool tables are lower)
     cue_ball: str = "white"  # the cue ball's id in a TableState
 
     @property
