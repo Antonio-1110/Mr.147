@@ -463,7 +463,7 @@ if (three) { three.onOrbit(() => { if (!playing) paintNow(); }); const fit = new
 if (!ROBOT) document.querySelector('[data-view="eyes"]').hidden = true;
 else {
   const own = steps.filter(s => s.body && s.body.reached).length, note = document.getElementById("realnote");
-  note.innerHTML = `<b>The robot</b>: its swing is a real motor simulation, and the balls go where its cue tip sent them. It could reach ${own} of these ${steps.length} shots. For the others a pale cue plays alone. Walking and getting into position are only drawn.`;
+  note.innerHTML = `<b>The robot</b>: its swing is a real motor simulation, and the balls go where its cue tip sent them. It played ${own} of these ${steps.length} shots itself. For the ones it can't play yet, a pale cue plays alone. Walking and getting into position are only drawn.`;
   note.hidden = false;
 }
 
