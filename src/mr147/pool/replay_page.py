@@ -67,6 +67,9 @@ figure { margin: 0 }
 .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink) }
 .who { font-size: 14px; margin: 8px 0 0 } .who b { font-weight: 600 }
 #time { flex: 1 1 140px; min-width: 100px; accent-color: var(--accent) }
+.livebar { display: flex; gap: 12px; align-items: center; margin-top: 10px }
+.live { font-weight: 600 } .live::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #e0312f; margin-right: 7px }
+.live.off { color: var(--muted) } .live.off::before { background: var(--muted) }
 [hidden] { display: none !important }
 </style></head><body>
 
@@ -75,6 +78,7 @@ figure { margin: 0 }
     <h1 id="title">Mr. 147 plays pool</h1>
     <p>The simulated robot looks at the table from head height (no camera above the table), works out where every ball is, picks a shot, plays it with a slightly shaky cue arm, then looks again.</p>
     <div class="result" id="result"></div>
+    <div class="livebar" id="livebar" hidden><span class="live" id="live">Live</span><button id="newrack">New rack</button></div>
   </header>
 
   <div class="desk" id="desk">
@@ -144,15 +148,28 @@ cv.height = Math.round(H * scale);
 const px = (x) => (x + W / 2) * scale, py = (y) => (H / 2 - y) * scale;
 
 // ---- group events into steps: [look before] [plan] [ball placed] shot -----------------------
-const steps = []; let look = null, plan = null, places = [], body = null;
-for (const e of DATA.events) {
-  if (e.kind === "look") { if (e.new_turn) look = {...e, pictures: [...e.pictures]}; else if (look) { look.pictures.push(...e.pictures); look.seen = e.seen; look.median_mm = e.median_mm; look.worst_mm = e.worst_mm; } }
-  else if (e.kind === "plan") plan = e;
-  else if (e.kind === "place") places.push(e);
+// A live page (pool/live.py) gets the events one by one, so a step can still be waiting for its shot.
+const LIVE = DATA.live || 0, steps = [];
+let look = null, plan = null, places = [], body = null;
+function feed(e) {  // returns the step this event finished or started, if any
+  if (e.kind === "look") {
+    if (e.new_turn) look = {...e, pictures: [...e.pictures]};
+    else if (look) { look.pictures.push(...e.pictures); look.seen = e.seen; look.median_mm = e.median_mm; look.worst_mm = e.worst_mm; }
+  } else if (e.kind === "plan") plan = e;
   else if (e.kind === "body") body = e;
-  else if (e.kind === "shot") { steps.push({look, plan, places, body, shot: e, n: steps.length}); plan = null; places = []; body = null; }
+  else if (e.kind === "place") places.push(e);
+  const waiting = steps.length && steps[steps.length - 1].waiting, n = steps.length - (waiting ? 1 : 0);
+  if (e.kind === "shot") { steps[n] = {look, plan, places, body, shot: e, n}; plan = null; places = []; body = null; return steps[n]; }
+  if (!LIVE || !look) return null;
+  // no shot yet: the balls lie where the last shot left them (or, before the break, where they were seen)
+  const at = Object.fromEntries(look.seen.map(d => [d.ball, d.at]));
+  if (n) { const f = steps[n-1].shot.frames, end = f[f.length - 1]; for (const k in at) delete at[k]; steps[n-1].shot.balls.forEach((b, k) => { if (end[k]) at[b] = end[k]; }); }
+  for (const p of places) at[p.ball] = p.at;
+  const balls = Object.keys(at);
+  steps[n] = {look, plan: null, places, body: null, waiting: true, n, shot: {balls, frames: [balls.map(b => at[b])], potted: [], speed: 0}};
+  return steps[n];
 }
-const finalLook = look;
+DATA.events.forEach(feed);
 
 // ---- drawing --------------------------------------------------------------------------------
 function css(name) {
@@ -232,7 +249,7 @@ function render(step, i, showPlan) {
   if (showPlan && step.plan && !step.plan.none) {
     const p = step.plan, start = framePositions(step, 0);
     cx.lineWidth = 3; cx.strokeStyle = css("--accent");
-    const ball = p.pocket && start[p.onto || p.target]; if (ball) line(ball, p.pocket);
+    const ball = p.pocket && start[p.onto || p.target]; if (ball) poly(p.ball_path || [ball, p.pocket]);
     if (p.onto && start[p.target]) line(start[p.target], start[p.onto]);
     cx.strokeStyle = "rgba(255,255,255,0.9)"; cx.setLineDash([10, 8]); poly(p.path); cx.setLineDash([]);
     cx.strokeStyle = "rgba(255,255,255,0.9)"; cx.lineWidth = 1.5;
@@ -277,6 +294,7 @@ function showEyes(step) {
 // ---- words ----------------------------------------------------------------------------------
 const nameOf = (id) => id === "white" ? "cue ball" : "the " + id;
 function stepTitle(s) {
+  if (s.waiting) return s.n === 0 ? "Getting ready to break" : "Looking at the table and choosing a shot";
   if (!s.plan) return s.n === 0 ? "Break off from behind the head string" : "Shot";
   if (s.plan.none) return "No pot found";
   return s.plan.what;
@@ -297,20 +315,20 @@ function showText(s) {
     f.push(["Next ball left on", Math.round(100 * s.plan.next) + "%"]);
     f.push(["Cue speed", s.plan.speed.toFixed(1) + " m/s"]);
     f.push(["Spin", s.plan.spin]);
-  } else f.push(["Cue speed", s.shot.speed.toFixed(1) + " m/s"]);
+  } else if (!s.waiting) f.push(["Cue speed", s.shot.speed.toFixed(1) + " m/s"]);
   if (s.look && s.look.median_mm != null) f.push(["Vision error", `${s.look.median_mm} mm typical, ${s.look.worst_mm} mm worst`]);
-  f.push(["What happened", outcome(s)]);
+  if (!LIVE || s.shown) f.push(["What happened", outcome(s)]);  // live: no spoilers
   const facts = document.getElementById("facts"); facts.replaceChildren();
   for (const [k, v] of f) { const span = document.createElement("span"); span.append(k + ": "); const b = document.createElement("b"); b.textContent = v; span.append(b); facts.append(span); }
   const who = document.getElementById("who"); who.hidden = !s.body;
   if (s.body) who.textContent = s.body.reached ? "Played by the robot's own arms." : `The robot can't play this one, so a pale cue plays it alone. Reason: ${s.body.reason}.`;
-  document.getElementById("counter").textContent = `shot ${s.n + 1} of ${steps.length}`;
+  document.getElementById("counter").textContent = `shot ${s.n + 1} of ${steps.length}`.replace(LIVE ? / of .*/ : /$^/, "");
   document.querySelectorAll(".step").forEach((el, k) => el.classList.toggle("on", k === s.n));
 }
 
 // ---- step list ------------------------------------------------------------------------------
 const stepsBox = document.getElementById("steps");
-steps.forEach(s => {
+function addButton(s) {
   const b = document.createElement("button"); b.className = "step";
   const n = document.createElement("span"); n.className = "n"; n.textContent = s.n === 0 ? "BREAK" : "SHOT " + (s.n + 1);
   const t = document.createElement("span"); t.className = "t"; t.textContent = stepTitle(s);
@@ -318,7 +336,8 @@ steps.forEach(s => {
   const d = document.createElement("span"); d.className = "dot"; d.style.background = s.shot.potted.length && !s.shot.potted.includes("white") ? css("--good") : css("--bad");
   o.append(d, outcome(s));
   b.append(n, t, o); b.addEventListener("click", () => go(s.n, true)); stepsBox.append(b);
-});
+}
+if (!LIVE) steps.forEach(addButton);
 
 // ---- where the robot is, second by second (only for runs with a robot body) -----------------
 // Walking between spots is drawn, not simulated: the swing itself is the simulator's own joint angles.
@@ -355,9 +374,9 @@ function walk(from, to) { // the way round the table from one spot to another
 }
 const STAND = ROBOT && ROBOT.carry, outside = ([x, y], aim) => { const p = pathPoint(onPath([x, y])); return [...p, aim]; };
 function tilted(angles, tilt) { const a = angles.slice(); a[ROBOT.neck[1]] = tilt; return a; }
-if (ROBOT) {
-  let here = [-PX, -0.3, 0];
-  for (const s of steps) {
+let here = [-PX, -0.3, 0];  // where the robot ended the last shot
+function prepare(s) {  // when everything in this step happens
+  if (ROBOT) {
     const b = s.body, cue = s.shot.frames[0][s.shot.balls.indexOf("white")], eyes = s.look && s.look.pictures[0];
     const lookAt = eyes ? outside([eyes.eye[0] / 1000, eyes.eye[1] / 1000]) : here;
     if (eyes) lookAt[2] = Math.atan2(-lookAt[1], -lookAt[0]);
@@ -368,8 +387,10 @@ if (ROBOT) {
     s.act = {from: here, fromAngles: here.angles, t0: here.angles ? 0.9 : 0, way1, lookAt, way2, play};
     const d = s.act; d.t1 = d.t0 + way1.seconds; d.t2 = d.t1 + LOOK; d.t3 = d.t2 + way2.seconds; d.t4 = d.t3 + SETTLE;
     s.strike = d.t4 + (b && b.reached ? b.contact : 0.95);
-    here = play.slice(); here.angles = b && b.reached ? b.angles[b.angles.length - 1] : null;
+    if (!s.waiting) { here = play.slice(); here.angles = b && b.reached ? b.angles[b.angles.length - 1] : null; }
   }
+  if (s.strike === undefined) s.strike = HOLD_BEFORE;
+  s.end = s.waiting ? (s.act ? s.act.t2 : 0) : s.strike + (s.shot.frames.length - 1) / FPS + HOLD_AFTER;
 }
 function robotAt(s, t) {
   const d = s.act, b = s.body, up = tilted(STAND, 0.62);
@@ -389,7 +410,7 @@ function looseCue(s, t) { // the cue line of a shot the body can't reach
 }
 
 // ---- balls between frames, and rolling (the simulator's record has positions only) ------------
-steps.forEach(s => { if (s.strike === undefined) s.strike = HOLD_BEFORE; s.end = s.strike + (s.shot.frames.length - 1) / FPS + HOLD_AFTER; });
+steps.forEach(prepare);
 function ballsAt(s, t) {
   const F = s.shot.frames, f = Math.max(0, Math.min(F.length - 1, (t - s.strike) * FPS)), i = Math.floor(f), next = F[Math.min(i + 1, F.length - 1)], out = {};
   s.shot.balls.forEach((b, k) => {
@@ -431,7 +452,7 @@ const slider = document.getElementById("time"), flat = document.getElementById("
 function paintNow() {
   const s = steps[cur]; if (!s) return;
   const planned = clock >= (s.act ? s.act.t2 - 0.4 : 0) && clock < s.strike + 0.1;
-  slider.value = Math.round(1000 * clock / s.end);
+  slider.value = s.waiting ? 0 : Math.round(1000 * clock / s.end);
   if (view === "above" || !three) { render(s, Math.max(0, Math.floor((clock - s.strike) * FPS)), planned); return; }
   const at = ballsAt(s, clock), first = framePositions(s, 0), path = s.plan && s.plan.path, b = s.body;
   const aim = b && !b.reached ? Math.atan2(b.axis[1], b.axis[0]) : path && path.length > 1 ? Math.atan2(path[1][1] - path[0][1], path[1][0] - path[0][0]) : 0;
@@ -442,7 +463,9 @@ function setPlaying(p) { const was = playing; playing = p; document.getElementBy
 function tick(now) {
   if (!playing) return;
   clock += Math.min(0.25, Math.max(0, now - last) / 1000) * +document.getElementById("speed").value; last = now;
-  if (clock > steps[cur].end) { if (cur < steps.length - 1) go(cur + 1); else { clock = steps[cur].end; paintNow(); setPlaying(false); return; } }
+  if (clock > steps[cur].end) {
+    if (LIVE) { shown(steps[cur]); clock = steps[cur].end; if (cur < steps.length - 1) go(cur + 1); else paintNow(); }  // wait for the robot
+    else if (cur < steps.length - 1) go(cur + 1); else { clock = steps[cur].end; paintNow(); setPlaying(false); return; } }
   paintNow(); requestAnimationFrame(tick);
 }
 function setView(name) {
@@ -452,7 +475,7 @@ function setView(name) {
   if (three) { three.view(view); three.resize(); }
   paintNow();
 }
-document.getElementById("play").addEventListener("click", () => { if (!playing && cur === steps.length - 1 && clock >= steps[cur].end) go(0); setPlaying(!playing); });
+document.getElementById("play").addEventListener("click", () => { if (!LIVE && !playing && cur === steps.length - 1 && clock >= steps[cur].end) go(0); setPlaying(!playing); });
 document.getElementById("prev").addEventListener("click", () => go(cur - 1));
 document.getElementById("next").addEventListener("click", () => go(cur + 1));
 slider.addEventListener("input", () => { setPlaying(false); clock = slider.value / 1000 * steps[cur].end; paintNow(); });
@@ -462,9 +485,53 @@ document.getElementById("tabs").hidden = !three;
 if (three) { three.onOrbit(() => { if (!playing) paintNow(); }); const fit = new ResizeObserver(() => { if (view !== "above") { three.resize(); paintNow(); } }); fit.observe(deep); }
 if (!ROBOT) document.querySelector('[data-view="eyes"]').hidden = true;
 else {
+  if (LIVE) note_live(); else note_recorded();
+}
+function note_live() {
+  document.getElementById("realnote").innerHTML = "<b>The robot</b>: this is happening now, in the simulator on this computer. Its swing is a real motor simulation. When it can't play a shot yet, a pale cue plays it alone. Walking and getting into position are only drawn.";
+  document.getElementById("realnote").hidden = false;
+}
+function note_recorded() {
   const own = steps.filter(s => s.body && s.body.reached).length, note = document.getElementById("realnote");
   note.innerHTML = `<b>The robot</b>: its swing is a real motor simulation, and the balls go where its cue tip sent them. It played ${own} of these ${steps.length} shots itself. For the ones it can't play yet, a pale cue plays alone. Walking and getting into position are only drawn.`;
   note.hidden = false;
+}
+
+// ---- live: ask the simulator on this computer for news, and tell it what has been watched ------
+function shown(s) {
+  if (s.waiting || s.shown) return;
+  s.shown = true; addButton(s); showText(s); fetch(`/shown?rack=${LIVE}&shots=${s.n + 1}`, {method: "POST"}).catch(() => {});
+}
+function goLive() {
+  const status = document.getElementById("live"), again = document.getElementById("newrack"), say = (text, off) => { status.textContent = text; status.classList.toggle("off", !!off); };
+  let seen = 0, summary = null;
+  document.getElementById("livebar").hidden = false; slider.hidden = true;
+  again.addEventListener("click", async () => { again.disabled = true; say("Racking the balls"); try { await fetch(`/new?rack=${LIVE}`, {method: "POST"}); location.reload(); } catch { again.disabled = false; say("The simulator has stopped", true); } });
+  const finished = () => {  // the last look, after the last shot, has no shot of its own
+    if (summary === null) return;
+    const last = steps[steps.length - 1]; if (last && last.waiting) { steps.pop(); if (cur >= steps.length) { cur = steps.length - 1; clock = steps[cur].end; showEyes(steps[cur]); showText(steps[cur]); paintNow(); } }
+    if (steps.every(s => s.shown)) { say("Rack over"); rb.textContent = summary; res.hidden = false; res.classList.toggle("lost", !/clear/i.test(summary)); } else setTimeout(finished, 300);
+  };
+  res.hidden = true;
+  (async () => {
+    for (;;) {
+      let news;
+      try { news = await (await fetch(`/news?rack=${LIVE}&seen=${seen}`)).json(); } catch { say("The simulator has stopped", true); await new Promise(r => setTimeout(r, 2000)); continue; }
+      if (news.rack !== LIVE) { location.reload(); return; }
+      say("Live");
+      const joining = seen === 0 && news.events.filter(e => e.kind === "shot").length > 0;  // opened, or reloaded, part way through
+      seen += news.events.length;
+      for (const e of news.events) {
+        const before = steps[cur], s = feed(e); if (!s) continue;
+        prepare(s);
+        if (joining) { if (!s.waiting && s.n < steps.length) s.shown = false; continue; }
+        if (steps.length === 1 && !before) { go(0, true); setView(ROBOT ? "room" : "above"); }
+        else if (s.n === cur) { showEyes(s); showText(s); }
+      }
+      if (joining) { steps.forEach(s => { if (!s.waiting && s.n < steps.length - 1) shown(s); }); go(steps.length - 1, true); setView(ROBOT ? "room" : "above"); }
+      if (news.summary !== null) { summary = news.summary; finished(); return; }
+    }
+  })();
 }
 
 document.getElementById("title").textContent = DATA.title;
@@ -472,6 +539,7 @@ const res = document.getElementById("result");
 res.innerHTML = ""; const rb = document.createElement("b"); rb.textContent = DATA.summary || ""; res.append(rb);
 if (!/clear/i.test(DATA.summary || "")) res.classList.add("lost");
 if (steps.length) { go(0); if (ROBOT) setView("room"); } else drawTable();
+if (LIVE) goLive();
 </script>
 </body></html>
 """.replace("__SCRIPT_3D__", SCRIPT_3D)

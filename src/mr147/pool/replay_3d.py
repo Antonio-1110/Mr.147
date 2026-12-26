@@ -83,7 +83,7 @@ function make3D(cv3, DATA, ballColours, tableColours) {
   }
   function showPlan(p, at) {
     if (planOf === p) return; planOf = p; plan.clear(); if (!p || p.none) return;
-    const ball = p.pocket && at[p.onto || p.target]; if (ball) ribbon(ball, p.pocket, 0xffa640);
+    const ball = p.pocket && at[p.onto || p.target]; if (ball) { const way = p.ball_path || [ball, p.pocket]; for (let i = 1; i < way.length; i++) ribbon(way[i - 1], way[i], 0xffa640); }
     if (p.onto && at[p.target]) ribbon(at[p.target], at[p.onto], 0xffa640);
     for (let i = 1; i < p.path.length; i++) ribbon(p.path[i - 1], p.path[i], 0xffffff, true);
     const ring = new THREE.Mesh(new THREE.RingGeometry(br * 0.8, br, 32), new THREE.MeshBasicMaterial({color: 0xffffff})); ring.position.set(p.stop[0] * mm, p.stop[1] * mm, Z0 + 0.002); plan.add(ring);

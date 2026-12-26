@@ -210,18 +210,18 @@ class PoolRobot:
         what = describe(number_of(plan.target))
         if plan.combination_onto:
             what = f"combination: {what} onto the {describe(number_of(plan.combination_onto))}"
-        elif plan.kind in ("bank", "kick"):
-            what = f"{plan.kind}: {what}"
+        elif plan.kind == "kick" or plan.off_a_cushion:
+            what = f"{'kick' if plan.kind == 'kick' else 'bank'}: {what}"
         log.info(
             "shot %d: %s into pocket %d  goes in %.0f%%  next ball there %.0f%% (pot chance %.0f%%)%s",
-            self.shots + 1, what, plan.pocket,
+            self.shots + 1, what, plan.drops_in,
             100 * plan.chance_of_potting, 100 * plan.chance_break_continues, 100 * plan.position_quality,
             "" if plan.two_ahead is None else f"  two ahead {100 * plan.two_ahead:.0f}%",
         )
-        self.shot_list.append(f"{number_of(plan.target)}->{plan.pocket}")
+        self.shot_list.append(f"{number_of(plan.target)}->{plan.drops_in}")
         self.cue_arm.play(plan.shot)
         return self._after_shot(
-            first_ball_hit=number_of(plan.target), aimed_pocket=plan.pocket, is_break=False, meant_to_pot=plan.potted_ball
+            first_ball_hit=number_of(plan.target), aimed_pocket=plan.drops_in, is_break=False, meant_to_pot=plan.potted_ball
         )
 
     def _push_out(self, goal, why: str = "no pot after the break") -> str | None:
