@@ -30,19 +30,28 @@ def _rack_spots(rows: list[int], gap: float = 0.0) -> list[Position]:
     return spots
 
 
+# Where the 1 is racked when the 9 is on the foot spot (balls touching).
+HEAD_BALL_WITH_NINE_ON_SPOT: Position = (FOOT_SPOT[0] - 2 * ROW_STEP, 0.0)
+
+
 def _jitter(position: Position, rng: random.Random, gap: float) -> Position:
     """Nudge a ball by up to a third of the gap, so neighbours never overlap."""
     return (position[0] + rng.uniform(-gap / 3, gap / 3), position[1] + rng.uniform(-gap / 3, gap / 3))
 
 
 def nine_ball_rack(rng: random.Random, gap: float = 0.0005, cue_ball: Position | None = None,
-                   order: random.Random | None = None) -> TableState:
+                   order: random.Random | None = None, nine_on_spot: bool = False) -> TableState:
     """1 at the apex on the foot spot, 9 in the middle, the rest anywhere.
+
+    `nine_on_spot` racks two rows further up the table, with the 9 on the foot spot, as many
+    professional events do. The 1 is then closer to the middle pockets.
 
     `order`, if given, decides where the 2-8 go (rng then only nudges the balls), so
     the same `order` gives the same rack every time, as a display robot would set it up.
     """
     spots = _rack_spots([1, 2, 3, 2, 1], gap)
+    if nine_on_spot:
+        spots = [(x - 2 * (ROW_STEP + gap), y) for x, y in spots]
     others = [2, 3, 4, 5, 6, 7, 8]
     (order or rng).shuffle(others)
     numbers = {spots[0]: 1, spots[4]: 9}  # spot 4 is the centre of the diamond

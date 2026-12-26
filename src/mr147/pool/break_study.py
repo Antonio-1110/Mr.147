@@ -26,6 +26,7 @@ from mr147.interfaces.cue_arm import Shot
 from mr147.pool.balls import ball_id
 from mr147.pool.break_shot import GAMES, _legal_targets
 from mr147.pool.chinese_eight_ball import break_points
+from mr147.pool.layouts import HEAD_BALL_WITH_NINE_ON_SPOT, nine_ball_rack
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import BALL_RADIUS, FOOT_SPOT, HEAD_STRING_X, Position, distance
 from mr147.shot_planner import pot_geometry
@@ -49,11 +50,13 @@ class Candidate:
     aim: float  # where on the 1-ball, in ball radii from full (+ = hit its +y side)
     speed: float  # m/s
     height: float  # tip height in ball radii (- = draw, + = follow)
+    nine_on_spot: bool = False  # 9-ball: rack with the 9, not the 1, on the foot spot
 
     def shot(self) -> Shot:
         cue = (self.cue_x, self.cue_y)
-        direction = pot_geometry.direction_deg(cue, FOOT_SPOT)
-        direction += math.degrees(math.atan2(self.aim * BALL_RADIUS, distance(cue, FOOT_SPOT)))
+        head = HEAD_BALL_WITH_NINE_ON_SPOT if self.nine_on_spot else FOOT_SPOT
+        direction = pot_geometry.direction_deg(cue, head)
+        direction += math.degrees(math.atan2(self.aim * BALL_RADIUS, distance(cue, head)))
         return Shot(direction, self.speed, height=self.height)
 
 
@@ -72,13 +75,14 @@ class Trial:
     unmoved: int = 0  # object balls that stayed within 3 cm of their rack spot (pack not opened)
     legal: bool = True  # no foul (Chinese 8-ball: the break also scored its 4 points)
     points: int = 0  # Chinese 8-ball break points: balls back over the head string + balls potted
+    one_in_middle: bool = False  # the 1 went in a middle pocket and the cue ball stayed up
 
 
 def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float,
              game_kind: str = "nine") -> Trial:
     rng = random.Random(rack_seed)
     new_game, make_rack = GAMES[game_kind]
-    rack = make_rack(rng, gap)
+    rack = nine_ball_rack(rng, gap, nine_on_spot=True) if cand.nine_on_spot else make_rack(rng, gap)
     cue = (cand.cue_x + rng.gauss(0, place_error), cand.cue_y + rng.gauss(0, place_error))
     table = rack.with_ball_at("white", cue)
     shot = cand.shot()
@@ -106,7 +110,8 @@ def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmEr
     has_shot = has_shot and unmoved <= 1
     return Trial(legal, scratch, potted, pockets, legal and has_shot, legal and game.is_over,
                  result.final_table.positions.get("white"), has_shot, unmoved,
-                 game.last_foul is None, break_points(result))
+                 game.last_foul is None, break_points(result),
+                 not scratch and any(b == "1" and p in ("lc", "rc") for b, p in zip(potted, pockets)))
 
 
 _physics = None
@@ -142,6 +147,7 @@ def summarise(cand: Candidate, trials: list[Trial]) -> dict:
         "pack_stays": sum(t.unmoved > 1 for t in trials) / n,
         "legal": sum(t.legal for t in trials) / n,
         "points": sum(t.points for t in trials) / n,
+        "one_in_middle": sum(t.one_in_middle for t in trials) / n,
         "nine": sum(t.nine_on_break for t in trials) / n,
         "pockets": dict(pockets),
         "balls": dict(balls),
@@ -180,8 +186,9 @@ def main(argv=None):
     ap.add_argument("--only", type=str, default=None, help="JSON list of candidate dicts to test instead")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=1)
-    ap.add_argument("--rank-by", choices=("pot_and_shot", "safe_and_shot"), default="pot_and_shot",
-                    help="safe_and_shot: no scratch and a pot next, even if nothing dropped")
+    ap.add_argument("--rank-by", choices=("pot_and_shot", "safe_and_shot", "one_in_middle"), default="pot_and_shot",
+                    help="safe_and_shot: no scratch and a pot next, even if nothing dropped; "
+                         "one_in_middle: the 1 in a middle pocket")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
@@ -202,7 +209,7 @@ def main(argv=None):
     json.dump({"settings": vars(a), "seconds": time.time() - t0, "rows": rows}, open(a.out, "w"), indent=1)
     for r in rows[:15]:
         print(f"x={r['cue_x']:.2f} y={r['cue_y']:+.2f} aim={r['aim']:+.1f} v={r['speed']:.0f} h={r['height']:+.2f}  "
-              f"pot {r['pot']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  pack stays {r['pack_stays']:.0%}  scratch {r['scratch']:.0%}  legal {r['legal']:.0%}  {r['pockets']}")
+              f"pot {r['pot']:.0%}  1 in middle {r['one_in_middle']:.0%}  pot+shot {r['pot_and_shot']:.0%}  safe+shot {r['safe_and_shot']:.0%}  pack stays {r['pack_stays']:.0%}  scratch {r['scratch']:.0%}  legal {r['legal']:.0%}  {r['pockets']}")
     print(f"{len(rows)} candidates x {a.racks} racks in {time.time() - t0:.0f}s")
 
 
