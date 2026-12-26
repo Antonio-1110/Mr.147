@@ -48,6 +48,17 @@ class TableSpec:
         o = self.middle_pocket_offset
         return [(-hl, -hw, c), (-hl, hw, c), (hl, -hw, c), (hl, hw, c), (0.0, -hw - o, m), (0.0, hw + o, m)]
 
+    @property
+    def diamonds(self) -> list[tuple[float, float, float]]:
+        """The dots set into the rails (x, y, z): pool tables have 18, snooker tables none."""
+        if self.game != "pool":
+            return []
+        x_rail = self.length / 2 + self.cushion_w + self.rail_w / 2
+        y_rail = self.width / 2 + self.cushion_w + self.rail_w / 2
+        long_side = [(-self.length / 2 + k * self.length / 8, sy * y_rail) for k in (1, 2, 3, 5, 6, 7) for sy in (-1, 1)]
+        short_side = [(sx * x_rail, -self.width / 2 + k * self.width / 4) for k in (1, 2, 3) for sx in (-1, 1)]
+        return [(x, y, self.rail_h) for x, y in long_side + short_side]
+
 
 # --------------------------------------------------------------------------- snooker
 

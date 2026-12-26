@@ -73,7 +73,7 @@ def test_head_camera_robot_plays_a_shot(physics, renderer):
     assert set(seen) == {"white", "1", "2", "9"}
     for name, xy in seen.items():
         assert math.dist(xy, start.positions[name]) < 0.02  # small 640 px test pictures
-    assert len(eyes.log.turns[0]) == 2  # looked from both sides of the table
+    assert len(eyes.log.turns[0]) == 1  # one look; no walk round to the other end
 
     robot = PoolRobot(eyes, table, table, ShotPlanner(physics, QUICK))
     robot.game.is_break = False
