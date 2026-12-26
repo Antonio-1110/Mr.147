@@ -8,7 +8,7 @@ pytest.importorskip("mujoco")
 from mr147.interfaces.cue_arm import Shot
 from mr147.robot_body.body import RobotBody
 from mr147.robot_body.cue_arm import CannotPlayShot, RobotCueArm
-from mr147.robot_body.cue_pose import BED_HEIGHT, RAIL_HEIGHT, ball_centre, cue_pose, shot_from_tip
+from mr147.robot_body.cue_pose import RAIL_HEIGHT, ball_centre, cue_pose, shot_from_tip
 from mr147.snooker.table import SNOOKER_TABLE
 from mr147.table_memory.table_state import TableState
 
@@ -47,7 +47,7 @@ def test_cue_is_raised_near_a_cushion():
     near = cue_pose(Shot(0, 1.5), only_cue_ball(-1.70, 0.0), SNOOKER_TABLE)
     far = cue_pose(Shot(0, 1.5), only_cue_ball(0.5, 0.0), SNOOKER_TABLE)
     assert near.shot.elevation_deg > far.shot.elevation_deg
-    assert near.bridge[2] > BED_HEIGHT + RAIL_HEIGHT - 0.02
+    assert near.bridge[2] > SNOOKER_TABLE.cloth_height + RAIL_HEIGHT - 0.02
 
 
 def test_a_ball_just_behind_the_cue_ball_raises_the_cue():
@@ -141,3 +141,42 @@ def test_side_spin_that_needs_a_raised_cue_is_refused(body):
 def test_a_stroke_too_fast_for_the_joints_is_refused(body):
     reach = RobotCueArm(body, lambda: only_cue_ball(-1.45, -0.35), Records()).can_play(Shot(95, 8.0))
     assert not reach.ok and "faster" in reach.reason
+
+
+def test_a_rack_goes_on_when_the_body_cannot_reach(tmp_path):
+    """The body plays what it reaches, the plain arm plays the rest, and the page is told which."""
+    import json
+
+    from mr147.physics import PhysicsSimulator
+    from mr147.pool.replay import Timeline
+    from mr147.pool.simulated_table import SimulatedPoolTable
+    from mr147.pool.table import POOL_TABLE
+
+    physics = PhysicsSimulator(POOL_TABLE)
+    table = SimulatedPoolTable(TableState({"white": (-0.9, 0.0), "9": (0.9, 0.3)}), physics,
+                               cue_arm_error=None, camera_error_m=0)
+    timeline = Timeline(physics)
+    arm = timeline.with_body(timeline.watch_table(table), lambda: table.true_table)
+    arm.play(Shot(0, 1.0))
+    easy = table.last_shot_played
+    table.place_ball("white", (0.3, 0.0))
+    arm.play(Shot(0, 1.0))  # the middle of the table, along its length: too far from any edge
+
+    assert (arm.reached, arm.shots) == (1, 2)
+    assert easy.speed == pytest.approx(1.0, abs=0.02) and easy != Shot(0, 1.0)  # what the tip did, not what was asked
+    assert table.last_shot_played == Shot(0, 1.0)
+    data = timeline.to_json("")
+    assert [e["kind"] for e in data["events"]] == ["body", "shot", "body", "shot"]
+    swung, loose = data["events"][0], data["events"][2]
+    assert swung["reached"] and len(swung["angles"][0]) == len(arm.body.joints)
+    assert not loose["reached"] and loose["reason"]
+    json.dumps(data)
+
+
+def test_the_cue_is_upright_for_walking():
+    from mr147.pool.table import POOL_TABLE
+    from mr147.robot_body.rack_arm import carrying_pose
+
+    body = RobotBody(POOL_TABLE)
+    body.set_angles(carrying_pose(body))
+    assert body.point("cue_tip")[1][2, 0] > 0.999

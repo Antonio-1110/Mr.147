@@ -24,6 +24,7 @@ Position = tuple[float, float]
 # Playing area, between the cushion faces.
 TABLE_LENGTH = 2.54
 TABLE_WIDTH = 1.27
+CLOTH_HEIGHT = 0.78  # floor to cloth
 BALL_DIAMETER = 0.05715
 BALL_RADIUS = BALL_DIAMETER / 2
 
@@ -61,6 +62,7 @@ AMERICAN_TABLE = POOL_TABLE = GameTable(
     middle_pocket_opening=MIDDLE_POCKET_OPENING,
     simulator_style="pool",
     rack_contact="together",
+    cloth_height=CLOTH_HEIGHT,
 )
 
 # Chinese 8-ball (heyball). The playing area and balls are the same as American pool:
@@ -91,6 +93,7 @@ def chinese_table(corner_opening: float = CHINESE_CORNER_POCKET_OPENING,
         simulator_style="pool",
         jaws="rounded",
         rack_contact="together",
+        cloth_height=CLOTH_HEIGHT,
     )
 
 

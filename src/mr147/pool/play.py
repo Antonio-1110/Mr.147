@@ -83,6 +83,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--reader", help="close-up number reader (.pt), with --camera FILE.pt")
     parser.add_argument("--ball-set", choices=("modern", "traditional"), default="modern", help="the hall's ball colours")
     parser.add_argument("--replay", type=Path, help="write a replay page of the rack (.html; one per rack with --racks)")
+    parser.add_argument("--body", action="store_true",
+                        help="with --replay: the simulated two-armed robot swings the cue wherever it can reach, and the "
+                             "page shows it in 3D (needs `uv sync --extra robot`)")
     parser.add_argument("--combinations", action=argparse.BooleanOptionalAction, default=True,
                         help="9-ball and 10-ball: also plan combination shots (default on)")
     parser.add_argument("--banks", action=argparse.BooleanOptionalAction, default=True,
@@ -121,6 +124,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="head camera: one look, then pictures while getting down, positions read off the "
                              "picture's edges (default); --no-sharp: looks from both ends, positions from the boxes")
     args = parser.parse_args(argv)
+    if args.body and (not args.replay or args.show_plans):
+        parser.error("--body needs --replay, and can't be combined with --show-plans")
     if args.side_rail_break and args.game != "nine":
         parser.error("--side-rail-break is a 9-ball break")
     logging.basicConfig(level=logging.INFO if args.racks == 1 else logging.WARNING, format="%(message)s")
@@ -202,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
+            if args.body:
+                body_arm = cue_arm = timeline.with_body(cue_arm, lambda table=table: table.true_table)
         if rules == "chinese":  # one fixed break, legal under the heyball rules
             break_settings = BreakSettings(style="chinese", rack_gap=args.rack_gap)
         elif args.display_break:
@@ -233,6 +240,8 @@ def main(argv: list[str] | None = None) -> None:
                 page = page.with_name(f"{page.stem}-rack{seed}{page.suffix or '.html'}")
             summary = (f"Cleared: {report.balls_potted} balls in {report.shots} shots" if report.won
                        else f"Stopped after {report.balls_potted} balls in {report.shots} shots ({report.note})")
+            if args.body:
+                print(f"the robot body played {body_arm.reached} of {body_arm.shots} shots itself")
             print(f"replay: {timeline.write(page, summary)}")
         results.append(report)
         points = break_points(table.first_result)

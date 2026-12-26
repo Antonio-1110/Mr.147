@@ -27,10 +27,12 @@ from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import describe, number_of
 from mr147.pool.simulated_table import SimulatedPoolTable
+from mr147.pool.table import CLOTH_HEIGHT
 from mr147.shot_planner.shot_planner import PlannedShot
 from mr147.table_memory.table_state import TableState
 
-CLOTH_HEIGHT = 0.78  # metres from the floor to the cloth (vision.table.POOL)
+
+MOTION_FPS = 120.0  # balls at 3 m/s move 25 mm a frame, so they visibly touch before they part
 
 POCKET_NAMES = {  # by position, for people (x along the table, y across; the break is from x < 0)
     (-1, -1): "bottom-left corner", (0, -1): "bottom side", (1, -1): "bottom-right corner",
@@ -49,7 +51,7 @@ def _xy(p) -> list[int]:
 
 @dataclass
 class Event:
-    kind: str  # "look", "plan", "place", "shot"
+    kind: str  # "look", "plan", "place", "body", "shot"
     data: dict = field(default_factory=dict)
 
 
@@ -61,6 +63,7 @@ class Timeline:
         self.events: list[Event] = []
         self._table: SimulatedPoolTable | None = None
         self._pending_plan: PlannedShot | None = None
+        self.robot: dict | None = None  # how to draw the robot body, if one plays (robot_body.rack_arm)
         self.colours: dict[str, str] = {}  # the rendered hall's cloth and rail, so the page matches the pictures
 
     # ---- hooks ---------------------------------------------------------------------------
@@ -87,7 +90,7 @@ class Timeline:
     def watch_table(self, table: SimulatedPoolTable):
         """The simulated table as cue arm and hand: notes each shot's motion and each ball placed."""
         if not table.motion_fps:
-            table.motion_fps = 30.0
+            table.motion_fps = MOTION_FPS
         self._table = table
         timeline = self
 
@@ -139,6 +142,15 @@ class Timeline:
             watched.look_while_getting_down = look_while_getting_down
             return watched
         return _Watched()
+
+    def with_body(self, arm, true_table):
+        """The robot body swings the cue where it can reach (needs the `robot` extra). Wraps a cue arm."""
+        from mr147.robot_body.body import RobotBody
+        from mr147.robot_body.rack_arm import BodyWhenItReaches, drawing_of
+
+        body = RobotBody(self.physics.table)
+        self.robot = drawing_of(body)
+        return BodyWhenItReaches(body, true_table, arm, lambda swing: self.events.append(Event("body", swing)))
 
     # ---- recording -----------------------------------------------------------------------
 
@@ -246,6 +258,8 @@ class Timeline:
             "ball_set": self.ball_set,
             "colours": self.colours,
             "summary": summary,
+            "fps": self._table.motion_fps if self._table else MOTION_FPS,
+            "robot": self.robot,
             "table": {"length": round(t.length * 1000), "width": round(t.width * 1000),
                       "ball_r": round(t.ball_radius * 1000, 2),
                       "pockets": [_xy(p) for p in self.physics.pockets],

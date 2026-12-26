@@ -1,6 +1,11 @@
 """The HTML for pool.replay.Timeline.write(). __DATA__ is replaced by the rack's JSON."""
 
-PAGE = r"""<title>Mr. 147 Pool Run</title>
+from mr147.pool.replay_3d import SCRIPT_3D
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mr. 147 Pool Run</title>
+<meta name="claude:search" content="A replay of a simulated robot clearing a rack of pool. Watch it in 3D or from above, shot by shot, with the pictures its head camera took, the shot it planned and what happened. Has play, pause, a time slider, speed and a list of every shot.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -54,18 +59,33 @@ figure { margin: 0 }
 .notes { font-size: 13.5px; color: var(--muted); max-width: 75ch }
 .notes li { margin: 2px 0 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
-</style>
+#table3d { aspect-ratio: 16 / 9; touch-action: none; cursor: grab; background: #20262b }
+@media (max-width: 600px) { #table3d { aspect-ratio: 1 } }
+.desk.wide { grid-template-columns: minmax(0, 1fr) }
+.desk.wide .eyes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)) }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px }
+.tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink) }
+.who { font-size: 14px; margin: 8px 0 0 } .who b { font-weight: 600 }
+#time { flex: 1 1 140px; min-width: 100px; accent-color: var(--accent) }
+[hidden] { display: none !important }
+</style></head><body>
 
 <div class="wrap">
   <header>
     <h1 id="title">Mr. 147 plays pool</h1>
-    <p>The simulated robot looks at the table from head height (no camera above the table), works out where every ball is, picks a shot, plays it with a slightly shaky cue arm, then looks again. Below is every shot, played back from the physics simulator.</p>
+    <p>The simulated robot looks at the table from head height (no camera above the table), works out where every ball is, picks a shot, plays it with a slightly shaky cue arm, then looks again.</p>
     <div class="result" id="result"></div>
   </header>
 
-  <div class="desk">
+  <div class="desk" id="desk">
     <section class="panel" aria-label="Table from above">
-      <p class="label">The table from above</p>
+      <div class="tabs" id="tabs" role="group" aria-label="View">
+        <button data-view="room" aria-pressed="false">Walk around</button>
+        <button data-view="cue" aria-pressed="false">Behind the cue ball</button>
+        <button data-view="eyes" aria-pressed="false">Robot's eyes</button>
+        <button data-view="above" aria-pressed="true">From above</button>
+      </div>
+      <canvas id="table3d" hidden aria-label="The table and robot in 3D. Drag to turn, scroll or pinch to zoom."></canvas>
       <canvas id="table" width="1300" height="700"></canvas>
       <div class="controls">
         <button id="prev" aria-label="Previous shot">&#9664; Shot</button>
@@ -73,10 +93,12 @@ figure { margin: 0 }
         <button id="next" aria-label="Next shot">Shot &#9654;</button>
         <label for="speed" class="label" style="margin:0 0 0 8px">Speed</label>
         <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+        <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time in this shot">
         <span class="counter" id="counter"></span>
       </div>
       <p class="caption" id="caption"></p>
       <div class="facts" id="facts"></div>
+      <p class="who" id="who" hidden></p>
     </section>
 
     <section class="panel" aria-label="What the robot saw">
@@ -96,11 +118,17 @@ figure { margin: 0 }
       <li><b>Dashed white line</b>: where the robot planned the cue ball to go. <b>Orange line</b>: the ball it means to pot, to its pocket.</li>
       <li><b>Small dark figure outside the rail</b>: where the robot stood for each picture.</li>
       <li><b>Rings</b> round balls on the camera pictures: what the ball finder found. Numbers are the names it gave.</li>
+      <li id="realnote" hidden></li>
       <li>The shot is then played with aim and speed error, like a real arm, so what happens can differ a little from the plan.</li>
     </ul>
   </section>
 </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+__SCRIPT_3D__
+</script>
 <script>
 const DATA = __DATA__;
 const MODERN = {1:"#f2c318",2:"#1f4fb5",3:"#d5281f",4:"#ee6fa6",5:"#6b3aa3",6:"#1d8a47",7:"#a8521e",8:"#151515"};
@@ -116,12 +144,13 @@ cv.height = Math.round(H * scale);
 const px = (x) => (x + W / 2) * scale, py = (y) => (H / 2 - y) * scale;
 
 // ---- group events into steps: [look before] [plan] [ball placed] shot -----------------------
-const steps = []; let look = null, plan = null, places = [];
+const steps = []; let look = null, plan = null, places = [], body = null;
 for (const e of DATA.events) {
   if (e.kind === "look") { if (e.new_turn) look = {...e, pictures: [...e.pictures]}; else if (look) { look.pictures.push(...e.pictures); look.seen = e.seen; look.median_mm = e.median_mm; look.worst_mm = e.worst_mm; } }
   else if (e.kind === "plan") plan = e;
   else if (e.kind === "place") places.push(e);
-  else if (e.kind === "shot") { steps.push({look, plan, places, shot: e, n: steps.length}); plan = null; places = []; }
+  else if (e.kind === "body") body = e;
+  else if (e.kind === "shot") { steps.push({look, plan, places, body, shot: e, n: steps.length}); plan = null; places = []; body = null; }
 }
 const finalLook = look;
 
@@ -246,7 +275,7 @@ function showEyes(step) {
 }
 
 // ---- words ----------------------------------------------------------------------------------
-const nameOf = (id) => id === "white" ? "cue ball" : id;
+const nameOf = (id) => id === "white" ? "cue ball" : "the " + id;
 function stepTitle(s) {
   if (!s.plan) return s.n === 0 ? "Break off from behind the head string" : "Shot";
   if (s.plan.none) return "No pot found";
@@ -255,7 +284,7 @@ function stepTitle(s) {
 function outcome(s) {
   const pots = s.shot.potted.map(nameOf);
   if (!pots.length) return "nothing went down";
-  return pots.join(", ") + " down";
+  return pots.join(", ") + " went in";
 }
 function showText(s) {
   document.getElementById("caption").textContent = `${s.n === 0 ? "Break" : "Shot " + (s.n + 1)}: ${stepTitle(s)}`;
@@ -273,6 +302,8 @@ function showText(s) {
   f.push(["What happened", outcome(s)]);
   const facts = document.getElementById("facts"); facts.replaceChildren();
   for (const [k, v] of f) { const span = document.createElement("span"); span.append(k + ": "); const b = document.createElement("b"); b.textContent = v; span.append(b); facts.append(span); }
+  const who = document.getElementById("who"); who.hidden = !s.body;
+  if (s.body) who.textContent = s.body.reached ? "Played by the robot's own arms." : `The robot can't play this one, so a pale cue plays it alone. Reason: ${s.body.reason}.`;
   document.getElementById("counter").textContent = `shot ${s.n + 1} of ${steps.length}`;
   document.querySelectorAll(".step").forEach((el, k) => el.classList.toggle("on", k === s.n));
 }
@@ -289,29 +320,158 @@ steps.forEach(s => {
   b.append(n, t, o); b.addEventListener("click", () => go(s.n, true)); stepsBox.append(b);
 });
 
+// ---- where the robot is, second by second (only for runs with a robot body) -----------------
+// Walking between spots is drawn, not simulated: the swing itself is the simulator's own joint angles.
+const ROBOT = DATA.robot, FPS = DATA.fps || 30;
+const LOOK = 1.3, SETTLE = 1.2, WALK = 1.3 /* m/s */, HOLD_BEFORE = 1.6, HOLD_AFTER = 1.0;
+const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+const mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
+const mixAngle = (a, b, u) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * u;
+const PX = T.length / 2000 + 0.62, PY = T.width / 2000 + 0.62;  // the path round the table (metres from its centre)
+function onPath([x, y]) { // nearest point of that path, as metres along it
+  const cx = Math.max(-PX, Math.min(PX, x)), cy = Math.max(-PY, Math.min(PY, y));
+  const gap = [PY + cy, PX - cx, PY - cy, PX + cx], side = gap.indexOf(Math.min(...gap));  // bottom, right, top, left
+  return [PX + cx, 2*PX + PY + cy, 3*PX + 2*PY - cx, 4*PX + 3*PY - cy][side];
+}
+const AROUND = 4 * (PX + PY);
+function pathPoint(m) {
+  m = ((m % AROUND) + AROUND) % AROUND;
+  if (m < 2*PX) return [m - PX, -PY];
+  if (m < 2*PX + 2*PY) return [PX, m - 2*PX - PY];
+  if (m < 4*PX + 2*PY) return [3*PX + 2*PY - m, PY];
+  return [-PX, 4*PX + 3*PY - m];
+}
+function walk(from, to) { // the way round the table from one spot to another
+  const a = onPath(from), d = ((onPath(to) - a + 1.5 * AROUND) % AROUND) - AROUND / 2, pts = [from.slice(0, 2)];
+  if (Math.hypot(to[0] - from[0], to[1] - from[1]) > 0.25) for (let k = 0, n = Math.ceil(Math.abs(d) / 0.05); k <= n; k++) pts.push(pathPoint(a + d * k / Math.max(1, n)));
+  pts.push(to.slice(0, 2));
+  const far = [0]; for (let i = 1; i < pts.length; i++) far.push(far[i-1] + Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]));
+  const total = far[far.length - 1];
+  return {seconds: total < 0.02 ? 0 : 0.4 + total / WALK, at(u) {
+    const m = ease(u) * total; let i = 1; while (i < far.length - 1 && far[i] < m) i++;
+    const p = mix(pts[i-1], pts[i], (m - far[i-1]) / Math.max(1e-9, far[i] - far[i-1]));
+    const facing = Math.atan2(-p[1], -p[0]);  // it rolls sideways, keeping its eyes on the table
+    return [...p, mixAngle(mixAngle(from[2], facing, ease(u * 4)), to[2], ease(u * 4 - 3))]; }};
+}
+const STAND = ROBOT && ROBOT.carry, outside = ([x, y], aim) => { const p = pathPoint(onPath([x, y])); return [...p, aim]; };
+function tilted(angles, tilt) { const a = angles.slice(); a[ROBOT.neck[1]] = tilt; return a; }
+if (ROBOT) {
+  let here = [-PX, -0.3, 0];
+  for (const s of steps) {
+    const b = s.body, cue = s.shot.frames[0][s.shot.balls.indexOf("white")], eyes = s.look && s.look.pictures[0];
+    const lookAt = eyes ? outside([eyes.eye[0] / 1000, eyes.eye[1] / 1000]) : here;
+    if (eyes) lookAt[2] = Math.atan2(-lookAt[1], -lookAt[0]);
+    let play;
+    if (b && b.reached) play = [b.base[0], b.base[1], b.base[2] * Math.PI / 180];
+    else { const a = b ? b.axis : [1, 0], t = b ? b.tip : [cue[0] / 1000, cue[1] / 1000]; play = outside([t[0] - 1.6 * a[0], t[1] - 1.6 * a[1]]); play[2] = Math.atan2(t[1] - play[1], t[0] - play[0]); }
+    const way1 = walk(here, lookAt), way2 = walk(lookAt, play);
+    s.act = {from: here, fromAngles: here.angles, t0: here.angles ? 0.9 : 0, way1, lookAt, way2, play};
+    const d = s.act; d.t1 = d.t0 + way1.seconds; d.t2 = d.t1 + LOOK; d.t3 = d.t2 + way2.seconds; d.t4 = d.t3 + SETTLE;
+    s.strike = d.t4 + (b && b.reached ? b.contact : 0.95);
+    here = play.slice(); here.angles = b && b.reached ? b.angles[b.angles.length - 1] : null;
+  }
+}
+function robotAt(s, t) {
+  const d = s.act, b = s.body, up = tilted(STAND, 0.62);
+  if (t < d.t0) return {base: d.from, angles: mix(d.fromAngles, up, ease(t / d.t0))};
+  if (t < d.t1) return {base: d.way1.at((t - d.t0) / d.way1.seconds), angles: up};
+  if (t < d.t2) return {base: d.lookAt, angles: up};
+  if (t < d.t3) return {base: d.way2.at((t - d.t2) / d.way2.seconds), angles: up};
+  if (!b || !b.reached) return {base: d.play, angles: up};
+  if (t < d.t4) return {base: d.play, angles: mix(up, b.angles[0], ease((t - d.t3) / SETTLE))};
+  const f = Math.min(b.angles.length - 1, (t - d.t4) * b.fps), i = Math.floor(f), j = Math.min(i + 1, b.angles.length - 1);
+  return {base: d.play, angles: mix(b.angles[i], b.angles[j], f - i)};
+}
+function looseCue(s, t) { // the cue line of a shot the body can't reach
+  const b = s.body; if (!b || b.reached || t < s.act.t3) return null;
+  const u = t - s.strike, back = u < -0.25 ? 0.005 + 0.195 * ease((t - s.act.t4 + 0.1) / 0.6) : u < 0 ? 0.2 * (u / 0.25) ** 2 : -Math.min(0.1, u * 1.2);
+  return u > 0.8 ? null : {tip: b.tip.map((v, i) => v - back * b.axis[i]), axis: b.axis};
+}
+
+// ---- balls between frames, and rolling (the simulator's record has positions only) ------------
+steps.forEach(s => { if (s.strike === undefined) s.strike = HOLD_BEFORE; s.end = s.strike + (s.shot.frames.length - 1) / FPS + HOLD_AFTER; });
+function ballsAt(s, t) {
+  const F = s.shot.frames, f = Math.max(0, Math.min(F.length - 1, (t - s.strike) * FPS)), i = Math.floor(f), next = F[Math.min(i + 1, F.length - 1)], out = {};
+  s.shot.balls.forEach((b, k) => {
+    const p = F[i][k], q = next[k];
+    if (p) { out[b] = q ? mix(p, q, f - i) : p.slice(); return; }
+    if (s.gone === undefined) s.gone = {};
+    if (s.gone[k] === undefined) s.gone[k] = F.findIndex(r => !r[k]);
+    const at = s.gone[k], since = (t - s.strike) - at / FPS; if (since > 0.35 || at < 1) return;
+    const last = F[at-1][k], hole = T.pockets.reduce((m, h) => Math.hypot(h[0]-last[0], h[1]-last[1]) < Math.hypot(m[0]-last[0], m[1]-last[1]) ? h : m);
+    out[b] = [...mix(last, hole, ease(since / 0.15)), 4.9 * since * since + 0.1 * since];
+  });
+  return out;
+}
+const three = (() => { // null without internet or WebGL: the view from above still works
+  if (typeof THREE === "undefined" || !THREE.OrbitControls) return null;
+  try { return make3D(document.getElementById("table3d"), DATA, COLOURS, {cloth: css("--cloth"), rail: css("--rail")}); } catch (e) { console.warn(e); return null; }
+})();
+function rolledAt(s, t) { // each ball turned by how far it has rolled so far in this shot
+  if (!s.turns) {
+    const axis = new THREE.Vector3(), q = new THREE.Quaternion(); s.turns = {};
+    s.shot.balls.forEach((b, k) => {
+      const all = [three.start.clone()];
+      for (let i = 1; i < s.shot.frames.length; i++) {
+        const p = s.shot.frames[i-1][k], n = s.shot.frames[i][k], last = all[i-1];
+        const dx = p && n ? n[0] - p[0] : 0, dy = p && n ? n[1] - p[1] : 0, d = Math.hypot(dx, dy);
+        all.push(d < 0.01 ? last : q.setFromAxisAngle(axis.set(-dy / d, dx / d, 0), d / T.ball_r).clone().multiply(last));
+      }
+      s.turns[b] = all;
+    });
+  }
+  const f = Math.max(0, Math.min(s.shot.frames.length - 1, (t - s.strike) * FPS)), i = Math.floor(f), out = {};
+  for (const b of s.shot.balls) out[b] = s.turns[b][i].clone().slerp(s.turns[b][Math.min(i + 1, s.shot.frames.length - 1)], f - i);
+  return out;
+}
+
 // ---- playback -------------------------------------------------------------------------------
-let cur = 0, frame = 0, playing = false, hold = 0, last = 0;
-const FPS = 30, HOLD_BEFORE = 1.6, HOLD_AFTER = 1.0;
-function go(n, andPlay) { cur = Math.max(0, Math.min(steps.length - 1, n)); frame = 0; hold = 0; showEyes(steps[cur]); showText(steps[cur]); render(steps[cur], 0, true); if (andPlay !== undefined) setPlaying(andPlay); }
-function setPlaying(p) { playing = p; document.getElementById("play").textContent = p ? "Pause" : "Play"; last = performance.now(); if (p) requestAnimationFrame(tick); }
+let cur = 0, clock = 0, playing = false, last = 0, view = "above";
+const slider = document.getElementById("time"), flat = document.getElementById("table"), deep = document.getElementById("table3d");
+function paintNow() {
+  const s = steps[cur]; if (!s) return;
+  const planned = clock >= (s.act ? s.act.t2 - 0.4 : 0) && clock < s.strike + 0.1;
+  slider.value = Math.round(1000 * clock / s.end);
+  if (view === "above" || !three) { render(s, Math.max(0, Math.floor((clock - s.strike) * FPS)), planned); return; }
+  const at = ballsAt(s, clock), first = framePositions(s, 0), path = s.plan && s.plan.path, b = s.body;
+  const aim = b && !b.reached ? Math.atan2(b.axis[1], b.axis[0]) : path && path.length > 1 ? Math.atan2(path[1][1] - path[0][1], path[1][0] - path[0][0]) : 0;
+  three.draw({at, rolled: rolledAt(s, clock), plan: planned ? s.plan : null, planAt: first, robot: s.act && robotAt(s, clock), ghost: s.act && looseCue(s, clock), aim, cue: first.white, down: !!(b && b.reached && clock >= s.act.t4)});
+}
+function go(n, andPlay) { cur = Math.max(0, Math.min(steps.length - 1, n)); clock = 0; showEyes(steps[cur]); showText(steps[cur]); paintNow(); if (andPlay !== undefined) setPlaying(andPlay); }
+function setPlaying(p) { const was = playing; playing = p; document.getElementById("play").textContent = p ? "Pause" : "Play"; if (p && !was) { last = performance.now(); requestAnimationFrame(tick); } }
 function tick(now) {
   if (!playing) return;
-  const dt = (now - last) / 1000 * +document.getElementById("speed").value; last = now;
-  const s = steps[cur], n = s.shot.frames.length;
-  if (hold < HOLD_BEFORE && frame === 0) { hold += dt; render(s, 0, true); }
-  else if (frame < n - 1) { frame = Math.min(n - 1, frame + dt * FPS); render(s, Math.floor(frame), frame < 3); }
-  else { hold += dt; if (hold > HOLD_BEFORE + HOLD_AFTER) { if (cur < steps.length - 1) go(cur + 1); else { setPlaying(false); return; } } }
-  requestAnimationFrame(tick);
+  clock += Math.min(0.25, Math.max(0, now - last) / 1000) * +document.getElementById("speed").value; last = now;
+  if (clock > steps[cur].end) { if (cur < steps.length - 1) go(cur + 1); else { clock = steps[cur].end; paintNow(); setPlaying(false); return; } }
+  paintNow(); requestAnimationFrame(tick);
 }
-document.getElementById("play").addEventListener("click", () => setPlaying(!playing));
+function setView(name) {
+  view = three ? name : "above";
+  flat.hidden = view !== "above"; deep.hidden = view === "above"; document.getElementById("desk").classList.toggle("wide", view !== "above");
+  document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view));
+  if (three) { three.view(view); three.resize(); }
+  paintNow();
+}
+document.getElementById("play").addEventListener("click", () => { if (!playing && cur === steps.length - 1 && clock >= steps[cur].end) go(0); setPlaying(!playing); });
 document.getElementById("prev").addEventListener("click", () => go(cur - 1));
 document.getElementById("next").addEventListener("click", () => go(cur + 1));
-document.addEventListener("keydown", e => { if (e.key === "ArrowRight") go(cur + 1); if (e.key === "ArrowLeft") go(cur - 1); if (e.key === " " && e.target === document.body) { e.preventDefault(); setPlaying(!playing); } });
+slider.addEventListener("input", () => { setPlaying(false); clock = slider.value / 1000 * steps[cur].end; paintNow(); });
+document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+document.addEventListener("keydown", e => { if (e.target === slider) return; if (e.key === "ArrowRight") go(cur + 1); if (e.key === "ArrowLeft") go(cur - 1); if (e.key === " " && e.target === document.body) { e.preventDefault(); setPlaying(!playing); } });
+document.getElementById("tabs").hidden = !three;
+if (three) { three.onOrbit(() => { if (!playing) paintNow(); }); const fit = new ResizeObserver(() => { if (view !== "above") { three.resize(); paintNow(); } }); fit.observe(deep); }
+if (!ROBOT) document.querySelector('[data-view="eyes"]').hidden = true;
+else {
+  const own = steps.filter(s => s.body && s.body.reached).length, note = document.getElementById("realnote");
+  note.innerHTML = `<b>The robot</b>: its swing is a real motor simulation, and the balls go where its cue tip sent them. It could reach ${own} of these ${steps.length} shots. For the others a pale cue plays alone. Walking and getting into position are only drawn.`;
+  note.hidden = false;
+}
 
 document.getElementById("title").textContent = DATA.title;
 const res = document.getElementById("result");
 res.innerHTML = ""; const rb = document.createElement("b"); rb.textContent = DATA.summary || ""; res.append(rb);
 if (!/clear/i.test(DATA.summary || "")) res.classList.add("lost");
-if (steps.length) go(0); else drawTable();
+if (steps.length) { go(0); if (ROBOT) setView("room"); } else drawTable();
 </script>
-"""
+</body></html>
+""".replace("__SCRIPT_3D__", SCRIPT_3D)

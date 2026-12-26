@@ -10,7 +10,7 @@ import mujoco
 import numpy as np
 
 from mr147.game_table import GameTable
-from mr147.robot_body.cue_pose import BED_HEIGHT, RAIL_HEIGHT, RAIL_WIDTH, CuePose, ball_centre
+from mr147.robot_body.cue_pose import RAIL_HEIGHT, RAIL_WIDTH, CuePose, ball_centre
 from mr147.table_memory.table_state import TableState
 
 ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "forearm_roll", "wrist_pitch", "wrist_roll")
@@ -97,8 +97,8 @@ class RobotBody:
                            size=[s / 2 for s in size], rgba=colour)
 
         cloth, wood = [0.05, 0.45, 0.2, 1], [0.35, 0.2, 0.1, 1]
-        block("table_bed", [0, 0, BED_HEIGHT - 0.05], [2 * half_x, 2 * half_y, 0.1], cloth)
-        rail_z, rail_h = BED_HEIGHT + RAIL_HEIGHT / 2 - 0.05, RAIL_HEIGHT + 0.1
+        block("table_bed", [0, 0, self.table.cloth_height - 0.05], [2 * half_x, 2 * half_y, 0.1], cloth)
+        rail_z, rail_h = self.table.cloth_height + RAIL_HEIGHT / 2 - 0.05, RAIL_HEIGHT + 0.1
         for sign, side in ((1, "a"), (-1, "b")):
             block(f"table_end_{side}", [sign * (half_x + RAIL_WIDTH / 2), 0, rail_z],
                   [RAIL_WIDTH, 2 * (half_y + RAIL_WIDTH), rail_h], wood)

@@ -38,6 +38,12 @@ A simple two-armed robot plays a planned snooker shot in the MuJoCo simulator:
     uv run --extra robot python -m mr147.robot_body.play_one_shot
     uv run --extra robot python -m mr147.robot_body.play_one_shot --pictures out/   # see it
 
+A whole rack in 3D, in your browser: the head camera looks, the planner picks, and the robot
+swings every shot it can reach (a loose cue plays the others). The page loads three.js from
+the internet; without it you still get the view from above.
+
+    uv run --extra robot python -m mr147.pool.play --seed 0 --camera rendered --body --replay outputs/demo.html
+
 The planner never sees the robot. It says what the cue must do (direction, speed,
 tip position, cue tilt) and `mr147/robot_body` works out how this robot does it.
 The robot is described in `robot_body/two_arm.urdf`. The layer above only relies on
