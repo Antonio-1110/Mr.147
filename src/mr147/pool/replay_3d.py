@@ -70,8 +70,11 @@ function make3D(cv3, DATA, ballColours, tableColours) {
     }
     const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t;
   }
-  const balls = {}, ids = new Set(DATA.events.flatMap(e => e.balls || []));
-  for (const id of ids) { const m = add(new THREE.SphereGeometry(br, 40, 28), new THREE.MeshStandardMaterial({map: skin(id), roughness: 0.12, metalness: 0.0})); m.visible = false; balls[id] = m; }
+  const balls = {};
+  function ballFor(id) {  // made when first seen: a live page starts without any events
+    if (balls[id]) return balls[id];
+    const m = add(new THREE.SphereGeometry(br, 40, 28), new THREE.MeshStandardMaterial({map: skin(id), roughness: 0.12, metalness: 0.0})); return balls[id] = m;
+  }
   const start = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.7, 0.5, 0));
 
   // ---- plan lines, just above the cloth
@@ -124,7 +127,8 @@ function make3D(cv3, DATA, ballColours, tableColours) {
   function resize() { const wide = cv3.clientWidth, tall = cv3.clientHeight; if (!wide) return; gl.setSize(wide, tall, false); cam.aspect = wide / tall; cam.fov = cam.aspect < 1 ? 62 : 42; cam.updateProjectionMatrix(); }
   // state: {at: {ball: [x, y, sunk]}, rolled: {ball: quaternion}, plan, planAt, robot: {base, angles}, ghost: {tip, axis} | null, aim, cue, down}
   function draw(s) {
-    for (const id of ids) { const p = s.at[id], b = balls[id]; b.visible = !!p; if (p) { b.position.set(p[0] * mm, p[1] * mm, Z0 + br - (p[2] || 0)); b.quaternion.copy(s.rolled[id] || start); } }
+    for (const id in balls) balls[id].visible = false;
+    for (const id in s.at) { const p = s.at[id], b = ballFor(id); b.visible = true; { b.position.set(p[0] * mm, p[1] * mm, Z0 + br - (p[2] || 0)); b.quaternion.copy(s.rolled[id] || start); } }
     showPlan(s.plan, s.planAt); plan.visible = !!s.plan;
     if (R && s.robot) pose(s.robot);
     base.visible = !!(R && s.robot) && (view !== "cue" || s.down);  // standing up it would block the view along the cue

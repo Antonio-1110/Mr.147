@@ -106,6 +106,8 @@ class CameraVision:
         self._last_pose: CameraPose | None = None
         self.looks: list[Look] = []
         self.in_play: Counter | None = None  # what the memory says is still on the table
+        # Names that exist in this game (9-ball: no 14). None = every ball of the set.
+        self.names_in_game: frozenset[str] | None = None
         self.dropped_off_table = 0  # balls ignored in the last look because they weren't on our table
 
     # ---- VisionSystem ----------------------------------------------------------------
@@ -189,7 +191,7 @@ class CameraVision:
             self.last_look = previous
             return previous.frame
         merged = merge_frames(previous.frame, previous.pose_fit.camera, look.frame,
-                              look.pose_fit.camera, self.spec, self.settings, self.in_play)
+                              look.pose_fit.camera, self.spec, self.settings, self.in_play, self.names_in_game)
         self.last_look = Look(look.image, look.pixel_detections, look.pose_fit, merged,
                               pinned=previous.pinned or look.pinned, body=look.body)
         return merged
@@ -235,7 +237,7 @@ class CameraVision:
             factor = conf / d.confidence if d.confidence > 0 else 0.0
             scores = {name_for_memory(n, self.spec.game): v * factor for n, v in d.scores.items()}
             placed.append((xy[0], xy[1], scores))
-        detections = name_balls(placed, self.spec.game, self.in_play)
+        detections = name_balls(placed, self.spec.game, self.in_play, self.names_in_game)
         return DetectionFrame(tuple(detections), timestamp=self.clock, camera_view=name, game=self.spec.game)
 
 
@@ -282,7 +284,8 @@ def _walk_round(pose: CameraPose, angle: float) -> CameraPose:
 
 def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFrame,
                  new_cam: PinholeCamera, spec: TableSpec = SNOOKER,
-                 settings: VisionSettings | None = None, in_play: Counter | None = None) -> DetectionFrame:
+                 settings: VisionSettings | None = None, in_play: Counter | None = None,
+                 names_in_game: frozenset[str] | None = None) -> DetectionFrame:
     """Combine two looks at the same (still) table into one.
 
     * Seen in both: combine the two positions, trusting each look most across its
@@ -330,7 +333,14 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
         if not in_view or hidden:
             out.append((o.x, o.y, _scores(o)))
     game = new.game or spec.game
-    return DetectionFrame(tuple(name_balls(out, game, in_play)), timestamp=new.timestamp, camera_view="merged", game=game)
+    return DetectionFrame(tuple(name_balls(out, game, in_play, names_in_game)), timestamp=new.timestamp, camera_view="merged", game=game)
+
+
+def _only(scores: dict, possible) -> dict:
+    """The scores of the possible names, scaled up to share out what the impossible ones had."""
+    kept = {n: v for n, v in scores.items() if n in possible}
+    total = sum(kept.values())
+    return {n: v * sum(scores.values()) / total for n, v in kept.items()} if total > 0 else {}
 
 
 def _scores(d: Detection) -> dict[str, float]:
@@ -338,16 +348,23 @@ def _scores(d: Detection) -> dict[str, float]:
 
 
 def name_balls(placed: list[tuple[float, float, dict]], game: str,
-               in_play: Counter | None = None) -> list[Detection]:
+               in_play: Counter | None = None, names_in_game: frozenset[str] | None = None) -> list[Detection]:
     """Placed balls with name scores -> Detections, each name used no more than allowed.
 
     in_play: what the memory believes is still on the table; other names are avoided.
+    names_in_game: names the game uses at all; other names are impossible, so their scores go to
+                   the possible ones (in 9-ball, a "14, or perhaps the 8" can only be the 8).
     """
+    limits = name_limits(game)
+    if names_in_game is not None:
+        cue_ball = BALL_SETS[game].cue_ball
+        limits = {n: k for n, k in limits.items() if n in names_in_game or n == cue_ball}
+        placed = [(x, y, _only(sc, limits)) for x, y, sc in placed]
     expected = None
     if in_play is not None:
         expected = Counter(in_play)
         expected[BALL_SETS[game].cue_ball] = 1  # the cue ball is always in play
-    names = assign_names([sc for _, _, sc in placed], name_limits(game), expected)
+    names = assign_names([sc for _, _, sc in placed], limits, expected)
     out = []
     for (x, y, sc), (name, score) in zip(placed, names):
         alternatives = tuple(sorted(((k, round(v, 3)) for k, v in sc.items()), key=lambda kv: -kv[1]))

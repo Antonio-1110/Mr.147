@@ -134,3 +134,14 @@ def test_safe_break_scores_keeping_the_cue_ball_up(physics):
                              confirm_racks=3, aim_for="safe")
     plan = BreakPlanner(physics, "nine", settings).plan(random.Random(0))
     assert 0.0 <= plan.keeps_table <= 1.0 and 0.0 <= plan.score <= 1.1
+
+
+def test_a_misread_ball_does_not_pass_as_a_cleared_rack():
+    from types import SimpleNamespace
+
+    from mr147.pool.play import wrong_ball_first
+
+    fine = SimpleNamespace(first_hits=[("1", "1"), ("1", None), ("1", "1"), ("9", "9")])
+    assert wrong_ball_first(fine, ["push", "1->0", "9->2"]) is None
+    skipped_the_8 = SimpleNamespace(first_hits=[("1", "1"), ("7", "7"), ("8", "9")])
+    assert "8 was still on the table" in wrong_ball_first(skipped_the_8, ["7->0", "9->2"])

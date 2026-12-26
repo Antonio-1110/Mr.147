@@ -1,6 +1,7 @@
 """Pool through the vision -> memory link: ball numbers, one of each, pool checks."""
 
 import math
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -179,3 +180,18 @@ def test_snooker_in_play_keeps_colours_that_get_respotted():
     memory.first_look(DetectionFrame(tuple(Detection(c, x, y) for c, x, y in start)))
     in_play = memory.in_play()
     assert in_play.count("red") == 2 and "pink" in in_play  # pink could be respotted
+
+
+def test_nine_ball_never_reads_the_8_as_a_14():
+    """The trained reader once called the 8 a 14 at the end of a 9-ball rack, and the robot shot at the 9."""
+    from mr147.vision.camera_vision import name_balls
+
+    placed = [(0.0, 0.0, {"14": 0.93, "8": 0.02}), (0.5, 0.0, {"9": 0.95}), (0.2, 0.2, {"white": 0.99})]
+    left = Counter({"8": 1, "9": 1})
+    assert name_balls(placed, "pool", left)[0].colour == "14"  # all 15 balls possible: as it was
+    nine_ball = frozenset(map(str, range(1, 10)))
+    named = name_balls(placed, "pool", left, nine_ball)
+    assert [d.colour for d in named] == ["8", "9", "white"]
+    assert named[0].confidence == pytest.approx(0.95)
+    unseen = name_balls([(0.0, 0.0, {"14": 0.9})], "pool", left, nine_ball)[0]
+    assert unseen.colour in left and unseen.confidence < 0.1  # no idea which: memory asks for another look

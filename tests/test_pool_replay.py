@@ -42,7 +42,7 @@ def test_replay_page_holds_every_shot(physics, tmp_path):
     vision.observe()
 
     page = timeline.write(tmp_path / "rack.html", "Stopped after 0 balls")
-    text = page.read_text()
+    text = page.read_text(encoding="utf-8")
     assert "<title>" in text and "__DATA__" not in text
     data = json.loads(text.split("const DATA = ")[1].split(";\nconst MODERN")[0])
     kinds = [e["kind"] for e in data["events"]]

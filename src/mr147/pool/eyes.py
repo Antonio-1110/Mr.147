@@ -190,11 +190,13 @@ def _walk_round_pose(pose):
 
 def robot_eyes(table: SimulatedPoolTable, finder: str = "rendered", reader: str | None = None,
                ball_set: str = "modern", seed: int = 0, width: int = 1280, height: int = 720,
-               camera_effects_on: bool = True, renderer=None, game_table=None, sharp: bool = True) -> WalkingEyes:
+               camera_effects_on: bool = True, renderer=None, game_table=None, sharp: bool = True,
+               names_in_game=None) -> WalkingEyes:
     """The real vision chain looking at the simulated pool table through a rendered head camera.
 
     `game_table` (mr147.pool.table's GameTable, default American) sets the size and pockets
-    the camera sees, e.g. a Chinese 8-ball table."""
+    the camera sees, e.g. a Chinese 8-ball table. `names_in_game`: the balls this game uses
+    ("1".."9" in 9-ball), so that no ball is ever read as another one."""
     from mr147.vision.camera_vision import CameraVision, VisionSettings
     from mr147.vision.pool_balls import PoolBallStyle
     from mr147.vision.scene import CameraPose, Renderer, random_look
@@ -217,4 +219,6 @@ def robot_eyes(table: SimulatedPoolTable, finder: str = "rendered", reader: str 
 
         detector = YoloDetector(finder, reader=reader, ball_set=ball_set)
     settings = VisionSettings(sharpen=True, views_per_observe=1) if sharp else VisionSettings()
-    return WalkingEyes(CameraVision(camera, detector, spec=POOL, settings=settings), camera, start)
+    vision = CameraVision(camera, detector, spec=POOL, settings=settings)
+    vision.names_in_game = frozenset(map(str, names_in_game)) if names_in_game is not None else None
+    return WalkingEyes(vision, camera, start)

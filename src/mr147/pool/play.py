@@ -49,6 +49,20 @@ GAMES = {
     "chinese": ("Chinese 8-ball", "chinese", "chinese"),
 }
 
+NAMES = {"nine": range(1, 10), "ten": range(1, 11)}  # the balls a game uses, if not all 15
+
+
+def wrong_ball_first(table: SimulatedPoolTable, shot_list: list[str]) -> str | None:
+    """9-ball and 10-ball: did a shot really hit another ball than the lowest one first?
+
+    The robot goes by what its camera saw. This checks its run against the simulator, so that
+    a misread ball can't pass as a cleared rack. Push outs may hit anything.
+    """
+    for n, (lowest, hit) in enumerate(table.first_hits[1:]):  # [0] is the break
+        if n < len(shot_list) and shot_list[n] != "push" and hit != lowest:
+            return f"shot {n + 2} hit the {hit or 'cushion'} first, but the {lowest} was still on the table"
+    return None
+
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -212,7 +226,7 @@ def main(argv: list[str] | None = None) -> None:
 
                 renderer = Renderer(1280, 720, seed=seed)
             vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer,
-                                game_table=physics.table, sharp=args.sharp)
+                                game_table=physics.table, sharp=args.sharp, names_in_game=NAMES.get(rules))
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 
@@ -259,6 +273,10 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"shot plans: {recorder.write(page)}")
         if report.won and last_ball in table.true_table.positions:  # never let a vision mistake pass as a cleared rack
             report.won, report.note = False, f"robot thought the {last_ball} dropped, but it is still on the table"
+        if report.won and rules in NAMES:
+            foul = wrong_ball_first(table, report.shot_list)
+            if foul:
+                report.won, report.note = False, f"foul the robot didn't notice: {foul}"
         if timeline is not None:
             page = args.replay
             if page and args.racks > 1:
