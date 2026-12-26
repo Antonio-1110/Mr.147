@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import numpy as np
@@ -36,6 +36,7 @@ from .detector import Detector, PixelDetection
 from .identify import assign_names, name_for_memory, name_limits
 from .locate import PinholeCamera, PoseFit, ball_position, refine_pose, sight_weight
 from .scene import CameraPose
+from .sharpen import Picture, line_up
 from .table import SNOOKER, TableSpec
 
 
@@ -72,6 +73,13 @@ class VisionSettings:
     # A ball whose centre is further than this outside the cushions isn't on our
     # table (positions are good to ~1 cm, so 4 cm is safely beyond any error).
     off_table_margin: float = 0.04
+    # Read positions off the picture's edges (sharpen.py) instead of trusting the finder's
+    # boxes. A ball whose place the edges can't settle this well keeps its box position.
+    sharpen: bool = False
+    sharp_enough: float = 0.004  # metres (1 sd)
+    # Getting down on the shot: how far behind the cue ball the head is, and how high above
+    # the cloth, at the first and the last picture. No extra steps: the robot goes there anyway.
+    getting_down: tuple[tuple[float, float], ...] = ((0.95, 0.75), (0.85, 0.575), (0.75, 0.40))
 
 
 @dataclass
@@ -83,6 +91,7 @@ class Look:
     pose_fit: PoseFit
     frame: DetectionFrame
     pinned: bool  # are the positions tied to the table (pockets, or lined up with a look that was)?
+    body: PinholeCamera | None = None  # where the robot's body thought the camera was
 
 
 class CameraVision:
@@ -111,7 +120,7 @@ class CameraVision:
             # Walk round: the same view from the other side of the table, then merge.
             angle = 2 * math.pi * k / self.settings.views_per_observe
             frame = self._look_again(_walk_round(self.camera_pose, angle), "other side")
-        return frame
+        return self._sharpened(frame)
 
     def request_better_view(self, request: ViewRequest) -> DetectionFrame:
         if request.in_play is not None:
@@ -119,7 +128,45 @@ class CameraVision:
         previous = self.last_look
         known = [d.position for d in previous.frame.detections] if previous else []
         pose = choose_view(request.look_closer, known, self.spec, self.settings)
-        return self._look_again(pose, "closer look")
+        return self._sharpened(self._look_again(pose, "closer look"))
+
+    def look_while_getting_down(self, cue_ball, direction_deg: float) -> DetectionFrame:
+        """A few pictures while the head goes down behind the cue ball, to place the balls exactly.
+
+        Which ball is which was settled by the looks before; this only sharpens where they are.
+        """
+        previous = self.last_look
+        aim = np.array([math.cos(math.radians(direction_deg)), math.sin(math.radians(direction_deg))])
+        cue = np.asarray(cue_ball, float)
+        look_at = (*(cue + 0.6 * aim), 0.0)
+        fov = self.camera_pose.fov_h
+        for behind, height in self.settings.getting_down:
+            self.camera.move_to(CameraPose((*(cue - behind * aim), height), look_at, fov))
+            self.looks.append(self._look("getting down", previous.frame, min_landmarks=2))
+        self.last_look = previous
+        return self._sharpened(previous.frame)
+
+    def _sharpened(self, frame: DetectionFrame) -> DetectionFrame:
+        """The same balls, placed by the edges in every picture since the balls stopped."""
+        s = self.settings
+        if not s.sharpen or not frame.detections:
+            return frame
+        # A picture that shows hardly any pockets or known balls starts centimetres off, too far
+        # for the edges to be told apart: leave it out.
+        looks = [look for look in self.looks if look.pose_fit.landmarks_used >= 2]
+        if not looks:
+            return frame
+        pictures = [Picture(look.image, look.pose_fit.camera, look.body) for look in looks]
+        found = line_up(pictures, [d.position for d in frame.detections], self.spec)
+        for look, camera in zip(looks, found.cameras):
+            look.pose_fit = replace(look.pose_fit, camera=camera)
+        on_table = BALL_SETS[self.spec.game].is_on_table
+        balls = tuple(
+            replace(d, x=b.xy[0], y=b.xy[1]) if b.sd < s.sharp_enough and on_table(b.xy) else d
+            for d, b in zip(frame.detections, found.balls))
+        frame = replace(frame, detections=balls)
+        self.last_look = replace(self.last_look, frame=frame, pose_fit=looks[-1].pose_fit)
+        return frame
 
     @property
     def camera_pose(self) -> CameraPose:
@@ -144,23 +191,24 @@ class CameraVision:
         merged = merge_frames(previous.frame, previous.pose_fit.camera, look.frame,
                               look.pose_fit.camera, self.spec, self.settings, self.in_play)
         self.last_look = Look(look.image, look.pixel_detections, look.pose_fit, merged,
-                              pinned=previous.pinned or look.pinned)
+                              pinned=previous.pinned or look.pinned, body=look.body)
         return merged
 
     # ---- one picture -----------------------------------------------------------------
 
-    def _look(self, name: str, reference: DetectionFrame | None = None) -> Look:
+    def _look(self, name: str, reference: DetectionFrame | None = None, min_landmarks: int = 3) -> Look:
         image, rough_pose = self.camera.capture()
         self._last_pose = rough_pose
         w, h = image.shape[1], image.shape[0]
         found = self.detector.detect(image)
         rough = PinholeCamera.from_pose(rough_pose, w, h)
         known = match_known_balls(rough, found, reference, self.spec) if reference else []
-        fit = refine_pose(rough, [d.box for d in found if d.name == "pocket"], self.spec, known_balls=known)
+        fit = refine_pose(rough, [d.box for d in found if d.name == "pocket"], self.spec, known_balls=known,
+                          min_landmarks=min_landmarks)
         pinned = fit.landmarks_used >= self.settings.min_pockets_for_pose
         frame = self.to_frame(found, fit, name, pinned)
         self.clock += 1.0
-        look = Look(image, found, fit, frame, pinned=pinned)
+        look = Look(image, found, fit, frame, pinned=pinned, body=rough)
         self.last_look = look
         return look
 

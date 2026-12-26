@@ -63,8 +63,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--aim-error-deg", type=float, default=0.03, help="cue arm aim error (1 sd)")
     parser.add_argument("--speed-error-pct", type=float, default=2.0, help="cue arm speed error (1 sd)")
     parser.add_argument("--camera-error-mm", type=float, default=None,
-                        help="ball position error (1 sd); default 0.5 for the simple camera, 2.5 for the head camera "
-                             "(what the head camera really gets in simulation), so the planner allows for it")
+                        help="ball position error (1 sd); default 0.5, or 2.5 for the head camera with "
+                             "--no-sharp (what each really gets in simulation), so the planner allows for it")
     parser.add_argument("--perfect-hardware", action="store_true", help="no arm or camera error at all")
     parser.add_argument("--trust-simulation", action=argparse.BooleanOptionalAction, default=True,
                         help="with --perfect-hardware: the planner knows its shots come true exactly, so it skips the "
@@ -117,13 +117,17 @@ def main(argv: list[str] | None = None) -> None:
                         help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template, 0.00003 = balls touching)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
+    parser.add_argument("--sharp", action=argparse.BooleanOptionalAction, default=True,
+                        help="head camera: one look, then pictures while getting down, positions read off the "
+                             "picture's edges (default); --no-sharp: looks from both ends, positions from the boxes")
     args = parser.parse_args(argv)
     if args.side_rail_break and args.game != "nine":
         parser.error("--side-rail-break is a 9-ball break")
     logging.basicConfig(level=logging.INFO if args.racks == 1 else logging.WARNING, format="%(message)s")
 
     todays_arm = CueArmError(direction_deg=args.aim_error_deg, speed_fraction=args.speed_error_pct / 100, tip_offset=0.01)
-    camera_mm = args.camera_error_mm if args.camera_error_mm is not None else (0.5 if args.camera == "simple" else 2.5)
+    usual_camera_mm = 0.5 if args.camera == "simple" or args.sharp else 2.5
+    camera_mm = args.camera_error_mm if args.camera_error_mm is not None else usual_camera_mm
     trust = args.perfect_hardware and args.trust_simulation
     if args.perfect_hardware:
         arm, camera_m = None, 0.0
@@ -184,7 +188,7 @@ def main(argv: list[str] | None = None) -> None:
 
                 renderer = Renderer(1280, 720, seed=seed)
             vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer,
-                                game_table=physics.table)
+                                game_table=physics.table, sharp=args.sharp)
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 

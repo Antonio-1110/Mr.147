@@ -129,6 +129,15 @@ class Timeline:
                 timeline._on_look(eyes, frame, new_turn=False, reasons=list(request.reasons))
                 return frame
 
+        if hasattr(eyes, "look_while_getting_down"):
+            def look_while_getting_down(cue_ball, direction_deg):
+                frame = eyes.look_while_getting_down(cue_ball, direction_deg)
+                timeline._on_look(eyes, frame, new_turn=False, reasons=["getting down on the shot"])
+                return frame
+
+            watched = _Watched()
+            watched.look_while_getting_down = look_while_getting_down
+            return watched
         return _Watched()
 
     # ---- recording -----------------------------------------------------------------------

@@ -56,7 +56,7 @@ CLOTH_ID = 150  # ID-image value for the cloth and cushions (balls and pockets u
 # --------------------------------------------------------------------------- geometry
 
 
-def _sphere(radius: float, rings: int = 24, segments: int = 36) -> GeomNode:
+def _sphere(radius: float, rings: int = 48, segments: int = 96) -> GeomNode:
     vdata = GeomVertexData("sphere", GeomVertexFormat.getV3n3t2(), Geom.UHStatic)
     vw, nw, tw = (GeomVertexWriter(vdata, n) for n in ("vertex", "normal", "texcoord"))
     for i in range(rings + 1):
@@ -660,16 +660,8 @@ class Renderer:
         else:  # pool: head and foot spots, diamonds on the rails
             for sx in (POOL_HEAD_X, POOL_FOOT_X):
                 unlit(add(_disc(0.006, 12), (sx, 0.0, 0.0004), (0.85, 0.85, 0.85), tex=False))
-            y_rail = Wd / 2 + spec.cushion_w + spec.rail_w / 2
-            x_rail = L / 2 + spec.cushion_w + spec.rail_w / 2
-            for k in (1, 2, 3, 5, 6, 7):
-                for sy in (-1, 1):
-                    unlit(add(_disc(0.007, 10), (-L / 2 + k * L / 8, sy * y_rail, spec.rail_h + 0.0005),
-                              (0.9, 0.88, 0.8), tex=False))
-            for k in (1, 2, 3):
-                for sx in (-1, 1):
-                    unlit(add(_disc(0.007, 10), (sx * x_rail, -Wd / 2 + k * Wd / 4, spec.rail_h + 0.0005),
-                              (0.9, 0.88, 0.8), tex=False))
+            for x, y, z in spec.diamonds:
+                unlit(add(_disc(0.007, 10), (x, y, z + 0.0001), (0.9, 0.88, 0.8), tex=False))
 
     @staticmethod
     def _id_colour(i: int) -> tuple:

@@ -224,7 +224,7 @@ function showEyes(step) {
     const fig = document.createElement("figure"); fig.className = "eye";
     const c = document.createElement("canvas"); c.width = p.w; c.height = p.h; fig.appendChild(c);
     const cap = document.createElement("figcaption");
-    const where = {main: "First look", "other side": "Walked round to the other side", "closer look": "Took a closer look to check", "line up": "Walked up to line up the shot"}[p.why] || p.why;
+    const where = {main: "First look", "other side": "Walked round to the other side", "closer look": "Took a closer look to check", "line up": "Walked up to line up the shot", "getting down": "Got down on the shot, looking on the way"}[p.why] || p.why;
     const balls = p.boxes.filter(b => b[0] !== "pocket").length, pockets = p.boxes.length - balls;
     cap.textContent = `${where}: eyes ${p.eye_height.toFixed(2)} m above the floor. Found ${balls} balls and ${pockets} pockets.`;
     fig.appendChild(cap); eyesBox.appendChild(fig);

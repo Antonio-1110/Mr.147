@@ -157,9 +157,19 @@ barely considered gets a low confidence, so the table memory asks for a closer
 look. `mr147-check-video` shows this too ("4 (was 8)"); add `--raw` to see the
 model's own picks.
 
-In simulation with near-perfect boxes this places balls to about 4-5 mm. Almost
-all of that comes from the camera position, not the balls: a sharper, wider
-camera and more known marks (cushion lines, spots) are the way to get to 1 mm.
+In simulation with near-perfect boxes this places balls to about 4-5 mm. More pictures
+from the same spot hardly help, because most of that error is the same in every picture.
+
+**Sharper: read the edges (`vision/sharpen.py`).** The pool robot goes one step further
+and uses the boxes only as a first guess. It lines up the drawn table with the edges in the
+pictures: the rails, the diamonds, and each ball's outline, for all pictures since the balls
+stopped at once. That places the cue ball and the target ball to about a quarter of a
+millimetre (half the time; 1 in 10 is more than about 1 mm off, mostly a ball whose colour is
+close to the cloth's). Turn it on with `VisionSettings(sharpen=True)`.
+
+It is only as good as what the robot knows about the table and its camera. In simulation, a
+rail height that is 1 mm wrong makes the balls about 1.4 mm wrong, and a lens that is 0.2%
+wrong about 0.9 mm. On a real table both have to be measured first.
 
 ## Seeing it work
 
@@ -293,7 +303,7 @@ above with the balls rolling, and the camera pictures the robot took before each
 
 | Step | What the robot does | Code |
 |---|---|---|
-| Look | walks to a spot by the rail, looks, walks round to the other side, looks again; pockets pin down where the camera is | `pool/eyes.py`, `vision/camera_vision.py` |
+| Look | goes to the nearest spot with the whole table in view and looks once; after choosing a shot, takes three more pictures while getting down on it and corrects the aim | `pool/eyes.py`, `vision/sharpen.py` |
 | Check | table memory checks the balls add up; if a ball it meant to pot is missing, it walks over to check that pocket | `table_memory/`, `pool/robot.py` |
 | Decide | lowest ball first; tries direct pots and combinations (lowest ball into another, best of all the 9); picks the one most likely to go in **and** leave a next shot | `shot_planner/`, `pool/shot_goals.py` |
 | Break | tries cue-ball spots, aims and speeds on many slightly different racks, with the arm's own error | `pool/break_shot.py` |
@@ -302,7 +312,8 @@ above with the balls rolling, and the camera pictures the robot took before each
 `--camera rendered` uses a stand-in ball finder that reads the renderer's boxes;
 `--camera models/pool.pt` uses your trained finder. The ball set is "modern" by
 default (`--ball-set traditional` for the other). With the head camera the planner
-is told vision is about 2.5 mm off (what it measures in simulation).
+is told vision is about 0.5 mm off. `--no-sharp` goes back to the older eyes: looks from both
+ends of the table, positions from the boxes, about 2.5 mm off.
 
 **Leaving easy next shots.** With an arm that is a little off, 9-ball plans with
 `PlannerSettings.forgiving`: the chance of the next pot counts as much as the chance of this

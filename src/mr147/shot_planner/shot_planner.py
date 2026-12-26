@@ -326,6 +326,42 @@ class ShotPlanner:
                 plan = wide_plan
         return plan
 
+    def adjust(self, table: TableState, plan: PlannedShot, goal: ShotGoal) -> PlannedShot | None:
+        """The same shot, aimed again now that the balls' places are known better.
+
+        Same ball, pocket, speed and spin; only the aim changes. That takes a fraction of the
+        time of planning from scratch, which is only done when the shot turns out to be clearly
+        worse than it looked (a ball in the way after all, or a much smaller chance).
+        """
+        s = self.settings
+        if s.trust_simulation:
+            return self.plan_for(table, goal)
+        self._openness_weight = s.openness_weight * (1.0 - self._openness(table, goal))
+        self._tied_up = self._tied_up_balls(table, goal)
+        if plan.kind == "combination":
+            pots = pot_geometry.all_combination_options(
+                table, goal.targets, goal.combination_onto(table), self.physics.pockets, self.physics.table)
+        elif plan.kind in ("bank", "kick"):
+            pots = self._cushion_shots(table, goal, have_direct_pot=False)
+        else:
+            pots = pot_geometry.all_pot_options(
+                table, goal.targets, self.physics.pockets, self.physics.table, self.windows)
+        for pot in pots:
+            if (pot.kind, pot.target, pot.pocket, pot.combination_onto) != (
+                    plan.kind, plan.target, plan.pocket, plan.combination_onto):
+                continue
+            direction = self._tune_aim(table, pot, replace(plan.shot, direction_deg=pot.aim_direction_deg))
+            if direction is None:
+                continue
+            candidate = self._try_shot(table, pot, replace(plan.shot, direction_deg=direction), goal)
+            if candidate is None:
+                continue
+            again = self._stress_test(table, candidate, goal, random.Random(s.random_seed), s.confirm_replays,
+                                      retune=False)
+            if again.score >= plan.score - 0.15:
+                return replace(again, two_ahead=plan.two_ahead)
+        return self.plan_for(table, goal)
+
     def plan_between(self, table: TableState, goals: list[ShotGoal]) -> PlannedShot | None:
         """Perfect arm, a choice of goals (8-ball: solids or stripes): the plan of the first
         goal, most open balls first, that can be played out to the end; else the best score."""

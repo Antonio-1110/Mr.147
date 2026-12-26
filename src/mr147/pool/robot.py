@@ -80,9 +80,9 @@ class PoolRobot:
             planner.physics, game, cue_arm=planner.settings.uncertainty.cue_arm
         )
         self.better_views_before_giving_up = better_views_before_giving_up
-        # Like a player getting down on the shot: before playing, take a closer look at the
-        # cue ball and the balls the shot depends on, then plan again on the better positions.
-        # Worth it with a real camera (closer looks are sharper); pointless with the simple one.
+        # Like a player getting down on the shot: keep looking on the way down, then correct the
+        # aim for the better positions. (Eyes that can't do that walk up for a closer look and
+        # plan again.) Worth it with a real camera; pointless with the simple one.
         self.line_up = line_up
         # To measure the run-out on its own: whatever the break does (nothing drops, or the cue
         # ball goes in), the robot carries on from where the balls lie. After a scratch it puts
@@ -249,8 +249,12 @@ class PoolRobot:
         return None
 
     def _line_up(self, plan, goal):
-        """Look closely at the balls this shot depends on, then plan again from there."""
+        """Look closely at the balls this shot depends on, then aim again from there."""
         table = self.memory.table
+        look_down = getattr(self.vision, "look_while_getting_down", None)
+        if look_down is not None:  # pictures on the way down into the stance: no extra walking
+            frame = look_down(table.positions["white"], plan.shot.direction_deg)
+            return self.planner.adjust(self.memory.refine(frame), plan, goal)
         balls = ["white", plan.target] + ([plan.combination_onto] if plan.combination_onto else [])
         spots = tuple(table.positions[b] for b in balls if b in table.positions)
         frame = self.vision.request_better_view(
