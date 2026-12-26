@@ -284,6 +284,14 @@ pooltool's one pair at a time (`GameTable.rack_contact`).
 `--keep-going-after-break` plays on after a dry or illegal break, to measure the run-out;
 the last line of the summary counts the racks that also hold up under match rules.
 
+**The 1 into the middle pocket** (9-ball): `--middle-pocket-break` racks with the 9 on the foot
+spot, as many professional events do, and cuts the 1 from the side. With today's arm error and
+every racked ball touching, the 1 goes in the middle on 72% of racks and some ball drops on 85%
+(the usual centre break: 1% and 62% on the same racks). It needs that tight a rack: with 0.1 mm
+gaps the 1 goes in on 26%, on a hand rack (0.5 mm) on 16%.
+
+    uv run python -m mr147.pool.play --middle-pocket-break --seed 700
+
 **10-ball** is lowest ball first like 9-ball, with two differences: after the break every shot
 is called (that ball, that pocket), and the 10 only wins as the last ball. Dropped earlier,
 even on the break, it goes back on the foot spot. The robot breaks full on the 1 from beside
