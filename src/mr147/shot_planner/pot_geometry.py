@@ -147,6 +147,9 @@ def pot_option(
     if not _can_enter_pocket(object_ball, pocket, game):
         return None
 
+    if not path_is_clear(object_ball, pocket, obstacles, d):
+        return None
+
     heads_to = None
     window = None
     if windows is not None:
@@ -161,8 +164,6 @@ def pot_option(
         return None
 
     if not path_is_clear(cue_ball, ghost, obstacles, d):
-        return None
-    if not path_is_clear(object_ball, pocket, obstacles, d):
         return None
 
     # Thin cuts and long distances are harder. A rough score, not a probability.

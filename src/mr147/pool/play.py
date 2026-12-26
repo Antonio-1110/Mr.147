@@ -74,6 +74,10 @@ def main(argv: list[str] | None = None) -> None:
                         help="check in the simulator that the next ball can really be potted (off: no gain seen in 24 racks)")
     parser.add_argument("--position-weight", type=float, default=None,
                         help="0..1: how much where the cue ball stops counts against the chance of potting")
+    parser.add_argument("--forgiving", action=argparse.BooleanOptionalAction, default=None,
+                        help="with arm error: pick shots whose whole landing area leaves an easy next pot, from more "
+                             "speeds and side spins (default: on for 9-ball, the only game it was measured on; "
+                             "never used with --perfect-hardware)")
     parser.add_argument("--quick", action="store_true", help="smaller search: faster but weaker")
     parser.add_argument("--camera", default="simple", help="simple, rendered, or a YOLO finder (.pt)")
     parser.add_argument("--reader", help="close-up number reader (.pt), with --camera FILE.pt")
@@ -144,7 +148,9 @@ def main(argv: list[str] | None = None) -> None:
     real_rules = 0  # Chinese 8-ball: cleared, and the break itself kept the turn
     renderer = None
     for seed in range(args.seed, args.seed + args.racks):
-        settings = PlannerSettings(
+        forgiving = args.game == "nine" if args.forgiving is None else args.forgiving
+        make_settings = PlannerSettings.forgiving if forgiving and not args.perfect_hardware else PlannerSettings
+        settings = make_settings(
             uncertainty=Uncertainty(cue_arm=plan_arm, camera_error_m=plan_camera_m), random_seed=seed,
             trust_simulation=trust,
         )

@@ -23,6 +23,7 @@ from pooltool.objects import PocketTableSpecs, SnookerTableSpecs
 
 from mr147.game_table import GameTable, Position
 from mr147.interfaces.cue_arm import Shot
+from mr147.physics import fast_loop
 from mr147.physics.rack_contact import push_apart
 from mr147.snooker.table import SNOOKER_TABLE
 from mr147.table_memory.table_state import TableState
@@ -123,6 +124,7 @@ class PhysicsSimulator:
             **jaws,
         )
         self.pooltool_table = pt.Table.from_table_specs(specs)
+        self._table_shape = fast_loop.TableShape(self.pooltool_table)
 
         ball = pt.BallParams.default(game_type=game_type)
         self._ball_params = attrs.asdict(attrs.evolve(ball, R=table.ball_radius))
@@ -178,7 +180,7 @@ class PhysicsSimulator:
 
     def simulate(self, table: TableState, shot: Shot) -> ShotResult:
         """Play `shot` on `table` and let every ball come to rest."""
-        system = self._run(table, shot)
+        system = self._run(table, shot, keep_history=False)
         return self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
 
     def simulate_motion(self, table: TableState, shot: Shot, fps: float = 30.0) -> tuple[ShotResult, list[dict[str, Position]]]:
@@ -203,7 +205,7 @@ class PhysicsSimulator:
             frames.append(frame)
         return result, frames
 
-    def _run(self, table: TableState, shot: Shot) -> "pt.System":
+    def _run(self, table: TableState, shot: Shot, keep_history: bool = True) -> "pt.System":
         balls = {
             ball_id: pt.Ball.create(ball_id, xy=self.to_pooltool_position(position), **self._ball_params)
             for ball_id, position in table.positions.items()
@@ -224,7 +226,10 @@ class PhysicsSimulator:
         # pockets), and pooltool then never finishes. The longest of 300 hard 15-ball breaks
         # took 223 events, so stop at MAX_EVENTS, leave the trapped ball in the jaws and
         # mark the result `cut_short`.
-        pt.simulate(system, inplace=True, max_events=MAX_EVENTS)
+        if keep_history or shot.speed <= 0:
+            pt.simulate(system, inplace=True, max_events=MAX_EVENTS)
+        else:
+            fast_loop.simulate(system, self._table_shape, MAX_EVENTS)
         return system
 
     def _has_tight_rack(self, table: TableState) -> bool:
