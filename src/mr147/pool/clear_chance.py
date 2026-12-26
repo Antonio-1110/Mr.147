@@ -39,6 +39,7 @@ class ShotChance:
     what: str  # "pot", "bank", "kick", "combination" or "push"
     chance: float  # share of the replays that did the job
     expected: float  # what the planner thought it would be
+    thinking: float = 0.0  # seconds spent choosing it
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class ReplayedTable(SimulatedPoolTable):
         super().__init__(*args, **kwargs)
         self.replays = replays
         self.shots: list[ShotChance] = []
+        self._last_shot_ended = time.time()
         self._did_its_job: dict[Shot, tuple] = {}  # shot -> (plan, table seen, test of a result)
 
     def watch_planner(self, planner: ShotPlanner) -> ShotPlanner:
@@ -85,7 +87,10 @@ class ReplayedTable(SimulatedPoolTable):
 
     def play(self, shot: Shot) -> None:
         if shot not in self._did_its_job:  # the break
-            return super().play(shot)
+            super().play(shot)
+            self._last_shot_ended = time.time()
+            return
+        thinking = time.time() - self._last_shot_ended
         plan, seen, did_its_job = self._did_its_job[shot]
         arm = self.cue_arm_error or CueArmError(0, 0, 0)
         camera = Uncertainty(arm, self.camera_error_m)
@@ -94,10 +99,11 @@ class ReplayedTable(SimulatedPoolTable):
             for _ in range(self.replays)]
         good = [r for r in results if did_its_job(r)]
         self.shots.append(ShotChance("push" if plan.push_out else plan.kind, len(good) / len(results),
-                                     plan.chance_of_potting))
+                                     plan.chance_of_potting, thinking))
         self.last_result = self.rng.choice(good or results)
         self.true_table = self.last_result.final_table
         self.shots_played += 1
+        self._last_shot_ended = time.time()
 
 
 def rack_chance(seed: int, settings: PlannerSettings, replays: int = 100) -> RackChance:
@@ -162,9 +168,12 @@ def summary(racks: list[RackChance]) -> str:
     shots = [s for r in racks for s in r.shots if s.what != "push"]
     easy = sum(s.chance >= 0.95 for s in shots) / max(len(shots), 1)
     hard = sum(s.chance < 0.8 for s in shots) / max(len(shots), 1)
+    thinking = sorted(s.thinking for r in racks for s in r.shots) or [0.0]
     return (f"\nchance of clearing a rack: {100 * mean:.1f}% (+-{100 * spread:.1f}) over {n} racks\n"
             f"shots: average {100 * sum(s.chance for s in shots) / max(len(shots), 1):.1f}%, "
-            f"{100 * easy:.0f}% of them at least 95% to do their job, {100 * hard:.0f}% under 80%")
+            f"{100 * easy:.0f}% of them at least 95% to do their job, {100 * hard:.0f}% under 80%\n"
+            f"thinking time a shot: average {sum(thinking) / len(thinking):.1f} s, "
+            f"9 in 10 within {thinking[int(0.9 * (len(thinking) - 1))]:.1f} s, longest {thinking[-1]:.1f} s")
 
 
 if __name__ == "__main__":

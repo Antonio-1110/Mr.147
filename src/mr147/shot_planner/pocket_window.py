@@ -13,12 +13,14 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from numba import jit
 
 from mr147.physics import PhysicsSimulator
 from mr147.snooker.table import Position
 
 SEARCH_HALF_WIDTH_DEG = 30.0  # look this far either side of the line to the pocket centre
 STEP_DEG = 0.1
+_OFFSETS = np.arange(-SEARCH_HALF_WIDTH_DEG, SEARCH_HALF_WIDTH_DEG + STEP_DEG / 2, STEP_DEG)
 NARROW_DEG = 0.5  # a strict window narrower than this (half width) gets the grazing check too
 GRAZE_M = 0.009  # how far inside "touching" a path may brush a nose or jaw and still drop
 
@@ -103,24 +105,9 @@ class PocketWindows:
         pocket = self.pockets[pocket_index]
         hole = self.hole_radii[pocket_index]
         centre = math.degrees(math.atan2(pocket[1] - ball[1], pocket[0] - ball[0]))
-        offsets = np.arange(-SEARCH_HALF_WIDTH_DEG, SEARCH_HALF_WIDTH_DEG + STEP_DEG / 2, STEP_DEG)
-        angles = np.radians(centre + offsets)
-        ux, uy = np.cos(angles), np.sin(angles)
-
-        # How far each direction travels before its centre is inside the hole.
-        bx, by = ball
-        px, py = pocket[0] - bx, pocket[1] - by
-        along = px * ux + py * uy
-        across_sq = (px * px + py * py) - along * along
-        inside = across_sq < hole * hole
-        travel = np.where(inside, along - np.sqrt(np.maximum(hole * hole - across_sq, 0.0)), np.inf)
-        ok = inside & (along > 0)
-
-        r = self.ball_radius - graze_m
-        for x1, y1, x2, y2 in self._lines[pocket_index]:
-            ok &= _clears_segment(bx, by, ux, uy, travel, x1, y1, x2, y2, r)
-        for cx, cy, cr in self._arcs[pocket_index]:
-            ok &= _clears_circle(bx, by, ux, uy, travel, cx, cy, cr + r)
+        offsets = _OFFSETS
+        ok = _drops(*ball, *pocket, hole, np.radians(centre + offsets), self.ball_radius - graze_m,
+                    self._lines[pocket_index], self._arcs[pocket_index])
         if not ok.any():
             return None
         # The widest run of directions that drop.
@@ -142,41 +129,59 @@ def _segment_distance(p: Position, a: Position, b: Position) -> float:
     return math.dist(p, (a[0] + t * ax, a[1] + t * ay))
 
 
-def _clears_circle(bx, by, ux, uy, travel, cx, cy, radius):
-    """True where the ball centre's path (up to `travel`) stays `radius` away from the point."""
-    dx, dy = cx - bx, cy - by
-    t = np.clip(dx * ux + dy * uy, 0.0, travel)
-    ex, ey = bx + t * ux - cx, by + t * uy - cy
-    return ex * ex + ey * ey >= radius * radius
+@jit(nopython=True, cache=True)
+def _drops(bx, by, px, py, hole, angles, radius, lines, arcs):
+    """For each direction: does the ball's path reach the hole without its centre coming within
+    `radius` of a cushion line, or its edge past a jaw tip?"""
+    dx, dy = px - bx, py - by
+    ok = np.zeros(len(angles), dtype=np.bool_)
+    for i in range(len(angles)):
+        ux, uy = np.cos(angles[i]), np.sin(angles[i])
+        # How far this direction travels before the ball's centre is inside the hole.
+        along = dx * ux + dy * uy
+        across_sq = (dx * dx + dy * dy) - along * along
+        if across_sq >= hole * hole or along <= 0:
+            continue
+        travel = along - np.sqrt(hole * hole - across_sq)
+        ok[i] = _path_clear(bx, by, ux, uy, travel, radius, lines, arcs)
+    return ok
 
 
-def _clears_segment(bx, by, ux, uy, travel, x1, y1, x2, y2, radius):
-    """True where the path (a segment from the ball, `travel` long) stays `radius` away from the cushion segment."""
-    t_end = np.where(np.isfinite(travel), travel, 0.0)
-    ex, ey = bx + t_end * ux, by + t_end * uy  # where each path ends
-    # Ends of either segment against the other segment.
-    near = np.minimum.reduce([
-        _point_to_segment(bx, by, x1, y1, x2, y2) + 0 * ux,
-        _point_to_segment(ex, ey, x1, y1, x2, y2),
-        _point_to_path(x1, y1, bx, by, ux, uy, t_end),
-        _point_to_path(x2, y2, bx, by, ux, uy, t_end),
-    ])
-    # Crossing: the cushion's ends lie on opposite sides of the path, and the path's ends on opposite sides of it.
+@jit(nopython=True, cache=True)
+def _path_clear(bx, by, ux, uy, travel, radius, lines, arcs):
+    """Does the path (`travel` long) stay `radius` away from every cushion segment and jaw tip?"""
+    for k in range(len(arcs)):
+        reach = arcs[k, 2] + radius
+        if _to_path_sq(arcs[k, 0], arcs[k, 1], bx, by, ux, uy, travel) < reach * reach:
+            return False
+    ex, ey = bx + travel * ux, by + travel * uy  # where the path ends
+    for k in range(len(lines)):
+        x1, y1, x2, y2 = lines[k]
+        # Ends of either segment against the other segment.
+        near_sq = min(_to_segment_sq(bx, by, x1, y1, x2, y2), _to_segment_sq(ex, ey, x1, y1, x2, y2),
+                      _to_path_sq(x1, y1, bx, by, ux, uy, travel), _to_path_sq(x2, y2, bx, by, ux, uy, travel))
+        if near_sq < radius * radius:
+            return False
+        # Crossing: the cushion's ends lie on opposite sides of the path, and the path's ends on opposite sides of it.
+        vx, vy = x2 - x1, y2 - y1
+        side1 = ux * (y1 - by) - uy * (x1 - bx)
+        side2 = ux * (y2 - by) - uy * (x2 - bx)
+        side_b = vx * (by - y1) - vy * (bx - x1)
+        side_e = vx * (ey - y1) - vy * (ex - x1)
+        if side1 * side2 < 0 and side_b * side_e < 0:
+            return False
+    return True
+
+
+@jit(nopython=True, cache=True)
+def _to_segment_sq(px, py, x1, y1, x2, y2):
     vx, vy = x2 - x1, y2 - y1
-    side1 = ux * (y1 - by) - uy * (x1 - bx)
-    side2 = ux * (y2 - by) - uy * (x2 - bx)
-    side_b = vx * (by - y1) - vy * (bx - x1)
-    side_e = vx * (ey - y1) - vy * (ex - x1)
-    crosses = (side1 * side2 < 0) & (side_b * side_e < 0)
-    return (near >= radius) & ~crosses
+    length_sq = vx * vx + vy * vy
+    t = 0.0 if length_sq == 0 else min(max(((px - x1) * vx + (py - y1) * vy) / length_sq, 0.0), 1.0)
+    return (px - (x1 + t * vx)) ** 2 + (py - (y1 + t * vy)) ** 2
 
 
-def _point_to_segment(px, py, x1, y1, x2, y2):
-    vx, vy = x2 - x1, y2 - y1
-    t = np.clip(((px - x1) * vx + (py - y1) * vy) / (vx * vx + vy * vy or 1e-12), 0.0, 1.0)
-    return np.hypot(px - (x1 + t * vx), py - (y1 + t * vy))
-
-
-def _point_to_path(px, py, bx, by, ux, uy, t_end):
-    t = np.clip((px - bx) * ux + (py - by) * uy, 0.0, t_end)
-    return np.hypot(bx + t * ux - px, by + t * uy - py)
+@jit(nopython=True, cache=True)
+def _to_path_sq(px, py, bx, by, ux, uy, travel):
+    t = min(max((px - bx) * ux + (py - by) * uy, 0.0), travel)
+    return (bx + t * ux - px) ** 2 + (by + t * uy - py) ** 2

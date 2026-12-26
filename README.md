@@ -313,6 +313,10 @@ rack instead of counting cleared racks, which moves by 3 or 4 in 60 on luck alon
     uv run python -m mr147.pool.clear_chance --seed 300 --racks 60 --workers 4
     uv run python -m mr147.pool.clear_chance --seed 300 --racks 60 --workers 4 --no-forgiving
 
+It thinks for about 2 seconds a shot on one processor core (the first shot after the break can
+take up to 13). `physics/fast_loop.py` makes that possible: the simulator's own physics, in
+compiled code. The very first run after an install or update takes longer, while it compiles.
+
 **See what it was thinking.** Add `--show-plans outputs/plans.html` to either
 command and open the page in a browser. For every shot it shows the table from
 above, every shot that potted the ball (faint), the finalists with their odds
