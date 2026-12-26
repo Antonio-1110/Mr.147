@@ -5,7 +5,7 @@
     uv run python scripts/score_eyes.py --racks 20 --camera models/pool.pt --reader models/pool-reader.pt --old
 
 Plays racks as `mr147.pool.play --keep-going-after-break` does, and before every shot compares where
-the robot thinks each ball is with where it really is. One JSON line per shot goes to --out.
+the robot thinks each ball is with where it really is. One JSON line per shot goes to --out, then one per rack.
 """
 
 import argparse
@@ -41,9 +41,7 @@ def main() -> None:
     def watched_run_rack(self, *a, **k):
         now["robot"] = self
         report = run_rack(self, *a, **k)
-        reports.append(report)
-        out.write(json.dumps(dict(seed=now["seed"], won=report.won, note=report.note, shots=report.shots)) + "\n")
-        out.flush()
+        reports.append((now["seed"], report))
         return report
 
     def watched_hit(self, shot):
@@ -71,6 +69,9 @@ def main() -> None:
 
     SimulatedPoolTable.__init__ = count_racks
     play.main(["--seed", str(args.seed), "--racks", str(args.racks), *options])
+    for seed, r in reports:  # only now: play first checks that the last ball really dropped
+        out.write(json.dumps(dict(seed=seed, won=r.won, note=r.note, shots=r.shots)) + "\n")
+    out.close()
 
     def spread(values):
         if not values:
@@ -83,7 +84,7 @@ def main() -> None:
     print("all balls:", spread([v for s in shots for v in s["off_mm"].values()]))
     print(f"shots {len(shots)}, with a ball unseen {sum(bool(s['unseen']) for s in shots)}, "
           f"with a ball that isn't there {sum(bool(s['not_there']) for s in shots)}")
-    print(f"racks cleared: {sum(r.won for r in reports)} of {len(reports)}")
+    print(f"racks cleared: {sum(r.won for _, r in reports)} of {len(reports)}")
 
 
 if __name__ == "__main__":
