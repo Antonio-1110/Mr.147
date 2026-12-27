@@ -47,6 +47,7 @@ class FrameCheck:
     table: TableState | None = None  # the table we now believe in (if accepted)
     potted: Counter = field(default_factory=Counter)  # colours potted since last frame
     view_request: ViewRequest | None = None  # what to look at again (if rejected)
+    came_back: Counter = field(default_factory=Counter)  # wrongly counted as potted before: plainly still there
 
 
 @dataclass
@@ -54,6 +55,9 @@ class MemorySettings:
     min_confidence: float = 0.5
     off_table_slack: float = 0.01  # metres of measurement error we allow at the cushions
     duplicate_distance: float | None = None  # two balls this close = seen twice (default 0.85 ball widths)
+    # A ball we had counted as potted is seen, and the picture itself (not what memory expected) is
+    # at least this sure of its number: then memory was wrong, it had only been out of sight.
+    sure_it_is_back: float = 0.9
     on_spot_tolerance: float = 0.015  # metres: how close a respotted colour must be
 
 
@@ -131,14 +135,15 @@ class TableMemory:
                            something other than planned.
         """
         assert self.table is not None, "call first_look() before after_shot()"
-        reasons, look_closer = self._problems_with_detections(frame)
-
         before = self.colours_on_table()
         now = _count_colours(frame)
         potted = before - now  # Counter subtraction keeps only the positive part
 
         # Balls only ever leave the table.
         appeared = now - before
+        came_back = Counter({c: n for c, n in appeared.items() if self._plainly_there(frame, c)})
+        appeared -= came_back
+        reasons, look_closer = self._problems_with_detections(frame, came_back)
         for colour, count in appeared.items():
             reasons.append(f"{count} more {colour} than can be on the table")
             look_closer += [d.position for d in frame.detections if d.colour == colour]
@@ -162,8 +167,11 @@ class TableMemory:
             return _reject(reasons, look_closer, self.in_play())
 
         self.shots_played += 1
+        if trust_camera:
+            came_back += appeared
+        self.pot_records = [r for r in self.pot_records if not came_back[r.colour]]
         self._save(frame, potted, shot_number=self.shots_played)
-        return FrameCheck(accepted=True, table=self.table, potted=potted)
+        return FrameCheck(accepted=True, table=self.table, potted=potted, came_back=came_back)
 
     def refine(self, frame: DetectionFrame, max_move: float = 0.03) -> TableState:
         """Better positions from a closer look at a table that hasn't moved.
@@ -186,15 +194,25 @@ class TableMemory:
 
     # ---- helpers -----------------------------------------------------------------
 
-    def _problems_with_detections(self, frame: DetectionFrame) -> tuple[list[str], list[Position]]:
-        """Check each detection on its own. Returns (reasons, positions to look at)."""
+    def _plainly_there(self, frame: DetectionFrame, name: str) -> bool:
+        """Does the picture itself leave no doubt that this ball is on the table?"""
+        if self.balls.many is not None or not self.balls.is_known(name):
+            return False  # snooker: colours come back by the rules, reds can't be told apart
+        seen = [d for d in frame.detections if d.colour == name]
+        return len(seen) == 1 and dict(seen[0].alternatives).get(name, 0.0) >= self.settings.sure_it_is_back
+
+    def _problems_with_detections(self, frame: DetectionFrame,
+                                  came_back: Iterable[Colour | str] = ()) -> tuple[list[str], list[Position]]:
+        """Check each detection on its own. Returns (reasons, positions to look at).
+
+        came_back: names whose low confidence only says that memory didn't expect them."""
         s = self.settings
         reasons: list[str] = []
         look_closer: list[Position] = []
         detections = frame.detections
 
         for d in detections:
-            if d.confidence < s.min_confidence:
+            if d.confidence < s.min_confidence and d.colour not in came_back:
                 reasons.append(f"not sure about the {d.colour} (confidence {d.confidence:.2f})")
                 look_closer.append(d.position)
             if not self.balls.is_known(d.colour):

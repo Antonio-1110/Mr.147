@@ -287,3 +287,25 @@ def test_after_the_break_the_robot_looks_where_a_missing_ball_could_hide():
     without_4 = DetectionFrame(tuple(d for d in everything.detections if d.colour != "4"), game="pool")
     assert robot._check_what_vanished(without_4) == "second look"
     assert asked[0].look_closer == ((-1.1, 0.5),)
+
+
+def test_a_ball_wrongly_counted_as_potted_comes_back_when_the_picture_is_sure():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    def after(score):
+        memory = TableMemory(balls=NINE_BALL_BALLS)
+        places = {str(n): (-1.0 + 0.2 * n, 0.3) for n in range(1, 10)} | {"white": (0.0, 0.0)}
+        frame = pool_frame(*((n, *p) for n, p in places.items()))
+        memory.first_look(frame, racked=True)
+        without_6 = DetectionFrame(tuple(d for d in frame.detections if d.colour != "6"), game="pool")
+        assert memory.after_shot(without_6, planned_pots=None).potted == Counter({"6": 1})
+        # The 6 was only out of sight. Vision marks it down (0.05) because memory says it is gone.
+        six = Detection("6", *places["6"], 0.05 * score, (("6", score),))
+        seen = DetectionFrame((*(d for d in without_6.detections if d.colour != "1"), six), game="pool")
+        return memory, memory.after_shot(seen, planned_pots=["1"])
+
+    memory, check = after(0.98)
+    assert check.accepted and check.potted == Counter({"1": 1}) and check.came_back == Counter({"6": 1})
+    assert memory.number_potted("6") == 0 and "6" in memory.in_play()
+    _, check = after(0.6)  # may be another ball misread: look again
+    assert not check.accepted

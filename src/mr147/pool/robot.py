@@ -244,6 +244,7 @@ class PoolRobot:
             self.hand.place_ball(ball_id(ball), spot)
             self._look(first=False)
         self.balls_potted += len([b for b in potted if b not in (CUE_BALL,) + self.game.respot])
+        self.balls_potted -= self._put_back_in_the_game(check)
         if self.game.last_foul:
             return f"foul: {self.game.last_foul}"
         return None
@@ -291,7 +292,7 @@ class PoolRobot:
             self.hand.place_ball(ball_id(ball), spot)
             self._look(first=False)  # memory sees it come back (not counted as a pot)
             object_balls.remove(ball)
-        self.balls_potted += len(object_balls)
+        self.balls_potted += len(object_balls) - self._put_back_in_the_game(check)
         if self.game.is_over:
             return self.game.why_over
         if self.game.last_foul:
@@ -301,6 +302,14 @@ class PoolRobot:
         return None
 
     # ---- looking -----------------------------------------------------------------------
+
+    def _put_back_in_the_game(self, check: FrameCheck) -> int:
+        """Balls we had wrongly counted as potted must be played after all. Returns how many."""
+        balls = [number_of(str(b)) for b in check.came_back if str(b) != "white"]
+        if balls:
+            log.info("not potted after all: %s", ", ".join(describe(b) for b in balls))
+        self.game.on_table.update(balls)
+        return len(balls)
 
     def _check_what_vanished(self, frame: DetectionFrame) -> DetectionFrame:
         """After a break or a push out any ball may have dropped, so memory can't tell a potted ball

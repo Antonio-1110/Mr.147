@@ -220,7 +220,7 @@ def robot_eyes(table: SimulatedPoolTable, finder: str = "rendered", reader: str 
     else:
         from mr147.vision.detector import YoloDetector
 
-        detector = YoloDetector(finder, reader=reader, ball_set=ball_set)
+        detector = YoloDetector(finder, reader=reader, ball_set=ball_set, only_on_cloth=False)
     settings = VisionSettings(sharpen=True, views_per_observe=1) if sharp else VisionSettings()
     vision = CameraVision(camera, detector, spec=POOL, settings=settings)
     vision.names_in_game = frozenset(map(str, names_in_game)) if names_in_game is not None else None

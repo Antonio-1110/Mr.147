@@ -44,7 +44,8 @@ class YoloDetector:
     """A trained YOLO model (see vision/train.py). Needs the `ultralytics` package."""
 
     def __init__(self, weights: str | Path, min_confidence: float = 0.25, image_size: int = 1280,
-                 device: str | None = None, reader: str | Path | None = None, ball_set: str = "traditional"):
+                 device: str | None = None, reader: str | Path | None = None, ball_set: str = "traditional",
+                 only_on_cloth: bool = True):
         from ultralytics import YOLO  # only needed when a model is actually used
 
         from .reader import BallReader
@@ -53,6 +54,10 @@ class YoloDetector:
         # Optional close-up reader: names each ball from a full-size crop (reader.py).
         self.reader = BallReader(reader, device) if reader else None
         self.ball_set = ball_set  # pool: "traditional" or "modern" colours (pool_balls.BALL_SETS)
+        # Drop what doesn't look like it lies on the cloth (on_cloth). For pictures from an unknown
+        # spot. A robot that knows where its camera is checks the place on the table instead: the
+        # look of the cloth also cost it real balls, in dark corners and pocket jaws.
+        self.only_on_cloth = only_on_cloth
         self.names = self.model.names
         self.min_confidence = min_confidence
         self.image_size = image_size
@@ -67,7 +72,9 @@ class YoloDetector:
         raw = [PixelDetection(self.names[int(cls)], tuple(box), float(conf))
                for box, cls, conf in zip(result.boxes.xyxy.tolist(), result.boxes.cls.tolist(),
                                          result.boxes.conf.tolist())]
-        found = on_cloth([d for d in group_boxes(raw) if d.confidence >= self.min_confidence], image)
+        found = [d for d in group_boxes(raw) if d.confidence >= self.min_confidence]
+        if self.only_on_cloth:
+            found = on_cloth(found, image)
         if self.reader is not None:
             from .reader import reread
 
