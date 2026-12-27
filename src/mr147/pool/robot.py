@@ -104,7 +104,7 @@ class PoolRobot:
     def run_rack(self, max_shots: int = 30, rng: random.Random | None = None) -> RunReport:
         """Break and try to clear the table. Returns how it went."""
         rng = rng or random.Random(0)
-        self._look(first=True)
+        self._look(first=True, racked=True)
 
         plan = self.break_planner.plan(rng)
         log.info(
@@ -302,10 +302,24 @@ class PoolRobot:
 
     # ---- looking -----------------------------------------------------------------------
 
-    def _look(self, first: bool, meant_to_pot: str | None = None, pocket: Position | None = None) -> FrameCheck:
+    def _check_what_vanished(self, frame: DetectionFrame) -> DetectionFrame:
+        """After a break or a push out any ball may have dropped, so memory can't tell a potted ball
+        from one that is out of sight. Before believing a ball is gone, look where it could hide."""
+        hidden_places = getattr(self.vision, "hidden_places", None)
+        gone = Counter(self.memory.in_play()) - Counter(str(d.colour) for d in frame.detections)
+        if hidden_places is None or not gone:
+            return frame
+        places = hidden_places()
+        if not places:
+            return frame
+        reason = f"did the {', '.join(sorted(gone))} drop, or is it hidden?"
+        return self.vision.request_better_view(ViewRequest((reason,), places, tuple(self.memory.in_play())))
+
+    def _look(self, first: bool, meant_to_pot: str | None = None, pocket: Position | None = None,
+              racked: bool = False) -> FrameCheck:
         def check(frame: DetectionFrame, trust: bool) -> FrameCheck:
             if first:
-                return self.memory.first_look(frame, trust_camera=trust)
+                return self.memory.first_look(frame, trust_camera=trust, racked=racked)
             # Told what the shot meant to pot, memory asks for a closer look when any other
             # ball vanished (it may only be hidden), instead of counting it as potted.
             planned = [meant_to_pot] if meant_to_pot is not None else None
@@ -317,6 +331,8 @@ class PoolRobot:
             # jaws can hide behind the rail from further away).
             request = ViewRequest((f"did the {meant_to_pot} drop?",), (pocket,), tuple(self.memory.in_play() or ()))
             frame = self.vision.request_better_view(request)
+        elif not first and meant_to_pot is None:
+            frame = self._check_what_vanished(frame)
         for _ in range(self.better_views_before_giving_up):
             result = check(frame, False)
             if result.accepted:

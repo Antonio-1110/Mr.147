@@ -79,6 +79,9 @@ class VisionSettings:
     sharp_enough: float = 0.004  # metres (1 sd)
     # Getting down on the shot: how far behind the cue ball the head is, and how high above
     # the cloth, at the first and the last picture. No extra steps: the robot goes there anyway.
+    # A ball seen within this distance (metres) of where one lay before the shot hasn't moved:
+    # it is the same ball, so what was read about it before still counts (see BallHistory).
+    not_moved: float = 0.015
     getting_down: tuple[tuple[float, float], ...] = ((0.95, 0.75), (0.85, 0.575), (0.75, 0.40))
 
 
@@ -92,6 +95,65 @@ class Look:
     frame: DetectionFrame
     pinned: bool  # are the positions tied to the table (pockets, or lined up with a look that was)?
     body: PinholeCamera | None = None  # where the robot's body thought the camera was
+
+
+class BallHistory:
+    """What was read about each ball in earlier looks, for as long as it lies still.
+
+    Most balls don't move from one shot to the next. Like a person, the robot then doesn't start
+    guessing again what each one is: earlier readings (their average, so that repeating one weak
+    guess doesn't make it a sure one) are weighed together with the new one. They never rule a
+    name out: a clear new answer still wins, for the rare ball that stops where another one was.
+    """
+
+    FLOOR = 0.02  # weight left for a name the earlier looks didn't give
+
+    def __init__(self, not_moved: float):
+        self.not_moved = not_moved
+        self.balls: list[tuple[tuple[float, float], dict[str, float], int]] = []  # place, average scores, looks
+
+    def _at(self, xy) -> int | None:
+        near = [(math.dist(xy, b[0]), i) for i, b in enumerate(self.balls)]
+        d, i = min(near, default=(math.inf, None))
+        return i if d <= self.not_moved else None
+
+    def new_turn(self, frame: DetectionFrame) -> None:
+        """Learn from the last frame before the next shot; balls not in it are forgotten."""
+        balls = []
+        for d in frame.detections:
+            i = self._at(d.position)
+            old, n = (self.balls[i][1], self.balls[i][2]) if i is not None else ({}, 0)
+            balls.append((d.position, _average(old, n, _scores(d)), n + 1))
+        self.balls = balls
+
+    def add(self, frame: DetectionFrame) -> None:
+        """One more picture of the same still table (no new balls)."""
+        for d in frame.detections:
+            i = self._at(d.position)
+            if i is not None:
+                xy, old, n = self.balls[i]
+                self.balls[i] = (xy, _average(old, n, _scores(d)), n + 1)
+
+    def weigh(self, xy, scores: dict[str, float], names) -> dict[str, float]:
+        """The new scores and the earlier ones for the ball at this place, taken together."""
+        i = self._at(xy)
+        if i is None:
+            return scores
+        now, before = _share_doubt(scores, names), _share_doubt(self.balls[i][1], names)
+        both = {n: now[n] * max(before[n], self.FLOOR) for n in now}
+        total = sum(both.values())
+        return {n: v / total for n, v in both.items()}
+
+
+def _average(old: dict, n: int, new: dict) -> dict:
+    return {k: (old.get(k, 0.0) * n + new.get(k, 0.0)) / (n + 1) for k in old.keys() | new.keys()}
+
+
+def _share_doubt(scores: dict, names) -> dict:
+    """Scores for every possible name; what the reader left open is shared out evenly."""
+    kept = {n: scores.get(n, 0.0) for n in names}
+    doubt = max(0.0, 1.0 - sum(kept.values())) / len(kept)
+    return {n: v + doubt for n, v in kept.items()}
 
 
 class CameraVision:
@@ -108,12 +170,17 @@ class CameraVision:
         self.in_play: Counter | None = None  # what the memory says is still on the table
         # Names that exist in this game (9-ball: no 14). None = every ball of the set.
         self.names_in_game: frozenset[str] | None = None
+        self.history = BallHistory(self.settings.not_moved)
+        self._history_is_current = False
         self.dropped_off_table = 0  # balls ignored in the last look because they weren't on our table
 
     # ---- VisionSystem ----------------------------------------------------------------
 
     def observe(self, in_play: Sequence[str] | None = None) -> DetectionFrame:
         self.in_play = Counter(map(str, in_play)) if in_play is not None else None
+        if self.last_look is not None and not self._history_is_current:
+            self.history.new_turn(self.last_look.frame)
+        self._history_is_current = False
         self.last_look = None  # a new observation starts fresh
         look = self._look("main")
         self.looks = [look]
@@ -132,6 +199,22 @@ class CameraVision:
         pose = choose_view(request.look_closer, known, self.spec, self.settings)
         return self._sharpened(self._look_again(pose, "closer look"))
 
+    def hidden_places(self, step: float = 0.12) -> tuple[tuple[float, float], ...]:
+        """Spots on the cloth where a ball could lie without any look so far having shown it:
+        outside every picture (often the corner nearest the robot) or behind another ball."""
+        if self.last_look is None:
+            return ()
+        r = self.spec.ball_r
+        balls = [np.array([*d.position, r]) for d in self.last_look.frame.detections]
+        half_l, half_w = self.spec.length / 2 - r, self.spec.width / 2 - r
+        places = [np.array([x, y, r]) for x in np.linspace(-half_l, half_l, round(2 * half_l / step) + 1)
+                  for y in np.linspace(-half_w, half_w, round(2 * half_w / step) + 1)]
+        cameras = [look.pose_fit.camera for look in self.looks if look.pinned]
+        return tuple((float(p[0]), float(p[1])) for p in places
+                     if all(np.linalg.norm(p - b) > 2 * r for b in balls)
+                     and not any(cam.sees(p, margin=-20) and not _line_blocked(cam.position, p, balls, r)
+                                 for cam in cameras))
+
     def look_while_getting_down(self, cue_ball, direction_deg: float) -> DetectionFrame:
         """A few pictures while the head goes down behind the cue ball, to place the balls exactly.
 
@@ -146,7 +229,14 @@ class CameraVision:
             self.camera.move_to(CameraPose((*(cue - behind * aim), height), look_at, fov))
             self.looks.append(self._look("getting down", previous.frame, min_landmarks=2))
         self.last_look = previous
-        return self._sharpened(previous.frame)
+        frame = self._sharpened(previous.frame)
+        # These pictures are the closest of all, so they also help to name the balls next time.
+        self.history.new_turn(frame)
+        for look in self.looks[-len(self.settings.getting_down):]:
+            if look.pinned:
+                self.history.add(look.frame)
+        self._history_is_current = True
+        return frame
 
     def _sharpened(self, frame: DetectionFrame) -> DetectionFrame:
         """The same balls, placed by the edges in every picture since the balls stopped."""
@@ -191,7 +281,8 @@ class CameraVision:
             self.last_look = previous
             return previous.frame
         merged = merge_frames(previous.frame, previous.pose_fit.camera, look.frame,
-                              look.pose_fit.camera, self.spec, self.settings, self.in_play, self.names_in_game)
+                              look.pose_fit.camera, self.spec, self.settings, self.in_play, self.names_in_game,
+                              self.history)
         self.last_look = Look(look.image, look.pixel_detections, look.pose_fit, merged,
                               pinned=previous.pinned or look.pinned, body=look.body)
         return merged
@@ -237,7 +328,7 @@ class CameraVision:
             factor = conf / d.confidence if d.confidence > 0 else 0.0
             scores = {name_for_memory(n, self.spec.game): v * factor for n, v in d.scores.items()}
             placed.append((xy[0], xy[1], scores))
-        detections = name_balls(placed, self.spec.game, self.in_play, self.names_in_game)
+        detections = name_balls(placed, self.spec.game, self.in_play, self.names_in_game, self.history)
         return DetectionFrame(tuple(detections), timestamp=self.clock, camera_view=name, game=self.spec.game)
 
 
@@ -285,7 +376,8 @@ def _walk_round(pose: CameraPose, angle: float) -> CameraPose:
 def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFrame,
                  new_cam: PinholeCamera, spec: TableSpec = SNOOKER,
                  settings: VisionSettings | None = None, in_play: Counter | None = None,
-                 names_in_game: frozenset[str] | None = None) -> DetectionFrame:
+                 names_in_game: frozenset[str] | None = None,
+                 history: BallHistory | None = None) -> DetectionFrame:
     """Combine two looks at the same (still) table into one.
 
     * Seen in both: combine the two positions, trusting each look most across its
@@ -333,7 +425,8 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
         if not in_view or hidden:
             out.append((o.x, o.y, _scores(o)))
     game = new.game or spec.game
-    return DetectionFrame(tuple(name_balls(out, game, in_play, names_in_game)), timestamp=new.timestamp, camera_view="merged", game=game)
+    return DetectionFrame(tuple(name_balls(out, game, in_play, names_in_game, history)), timestamp=new.timestamp,
+                          camera_view="merged", game=game)
 
 
 def _only(scores: dict, possible) -> dict:
@@ -348,12 +441,15 @@ def _scores(d: Detection) -> dict[str, float]:
 
 
 def name_balls(placed: list[tuple[float, float, dict]], game: str,
-               in_play: Counter | None = None, names_in_game: frozenset[str] | None = None) -> list[Detection]:
+               in_play: Counter | None = None, names_in_game: frozenset[str] | None = None,
+               history: BallHistory | None = None) -> list[Detection]:
     """Placed balls with name scores -> Detections, each name used no more than allowed.
 
     in_play: what the memory believes is still on the table; other names are avoided.
     names_in_game: names the game uses at all; other names are impossible, so their scores go to
                    the possible ones (in 9-ball, a "14, or perhaps the 8" can only be the 8).
+    history: earlier readings of balls that haven't moved. They count for the name and its score;
+             `alternatives` keeps only what these pictures say.
     """
     limits = name_limits(game)
     if names_in_game is not None:
@@ -364,7 +460,8 @@ def name_balls(placed: list[tuple[float, float, dict]], game: str,
     if in_play is not None:
         expected = Counter(in_play)
         expected[BALL_SETS[game].cue_ball] = 1  # the cue ball is always in play
-    names = assign_names([sc for _, _, sc in placed], limits, expected)
+    weighed = [history.weigh((x, y), sc, limits) if history else sc for x, y, sc in placed]
+    names = assign_names(weighed, limits, expected)
     out = []
     for (x, y, sc), (name, score) in zip(placed, names):
         alternatives = tuple(sorted(((k, round(v, 3)) for k, v in sc.items()), key=lambda kv: -kv[1]))

@@ -98,6 +98,9 @@ class WalkingEyes:
         self._record(new_turn=False)
         return frame
 
+    def hidden_places(self) -> tuple[tuple[float, float], ...]:
+        return self.vision.hidden_places()
+
     def _look_while_getting_down(self, cue_ball, direction_deg: float) -> DetectionFrame:
         """A few pictures on the way down into the stance, to place the balls exactly."""
         frame = self.vision.look_while_getting_down(cue_ball, direction_deg)

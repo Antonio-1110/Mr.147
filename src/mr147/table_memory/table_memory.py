@@ -67,11 +67,13 @@ class TableMemory:
         self.history: list[TableState] = []
         self.pot_records: list[PotRecord] = []
         self.shots_played = 0
+        # Known to be on the table, but not found in the first look (hidden in the rack).
+        self.not_found_yet: Counter = Counter()
 
     # ---- questions ---------------------------------------------------------------
 
     def colours_on_table(self) -> Counter:
-        return self.table.count_by_colour() if self.table else Counter()
+        return self.table.count_by_colour() + self.not_found_yet if self.table else Counter()
 
     def in_play(self) -> list[str] | None:
         """Names of the balls that can still be on the table (with repeats), for vision.
@@ -81,7 +83,7 @@ class TableMemory:
         """
         if self.table is None:
             return list(self.balls.full_set.elements()) if self.balls.start_known else None
-        counts = Counter({str(k): v for k, v in self.table.count_by_colour().items()})
+        counts = Counter({str(k): v for k, v in self.colours_on_table().items()})
         for name in self.balls.spots:  # respotted colours can come back
             if name != self.balls.many:
                 counts[str(name)] = max(counts[str(name)], 1)
@@ -93,8 +95,16 @@ class TableMemory:
 
     # ---- updates -----------------------------------------------------------------
 
-    def first_look(self, frame: DetectionFrame, *, trust_camera: bool = False) -> FrameCheck:
-        """The first frame of the break. Any ball not seen counts as potted earlier."""
+    def first_look(self, frame: DetectionFrame, *, trust_camera: bool = False, racked: bool = False) -> FrameCheck:
+        """The first frame of the break. Any ball not seen counts as potted earlier.
+
+        racked: the balls are racked for the break, and the game says which ones (9-ball: 1 to 9).
+        A ball hidden behind the others is still there, and there is nothing to walk round for.
+        """
+        if racked and self.balls.start_known:
+            self._save(frame, Counter(), shot_number=0)
+            self.not_found_yet = self.balls.full_set - self.table.count_by_colour()
+            return FrameCheck(accepted=True, table=self.table)
         reasons, look_closer = self._problems_with_detections(frame)
         if reasons and not trust_camera:
             return _reject(reasons, look_closer)
@@ -244,6 +254,7 @@ class TableMemory:
     def _save(self, frame: DetectionFrame, potted: Counter, shot_number: int) -> None:
         self.table = TableState.from_detections(frame.detections, many=self.balls.many)
         self.history.append(self.table)
+        self.not_found_yet = Counter()
         for colour, count in potted.items():
             self.pot_records += [PotRecord(colour, shot_number)] * count
 
