@@ -1,0 +1,10 @@
+# Stops a demo that still runs the old version and gets the new one ready. The next visit starts it.
+[Unit]
+Description=Mr. 147 live demo: switch to the new version
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user daemon-reload
+ExecStart=/usr/bin/systemctl --user stop mr147.service mr147-demo.service
+ExecStart=/usr/bin/systemctl --user start mr147-update.service
+TimeoutStartSec=30min

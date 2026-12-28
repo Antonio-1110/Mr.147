@@ -2,6 +2,8 @@
 [Unit]
 Description=Mr. 147 live demo: simulator
 StopWhenUnneeded=yes
+Wants=mr147-update.service
+After=mr147-update.service
 StartLimitIntervalSec=0
 
 [Service]
