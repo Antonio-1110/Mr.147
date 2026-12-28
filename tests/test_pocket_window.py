@@ -73,6 +73,26 @@ def test_pot_chance_behaves():
     assert all(0.0 <= c <= 1.0 for c in (near, far, straight, thin, tight, wide))
 
 
+def test_a_4_inch_pocket_forgives_less_than_an_american_one():
+    d = POOL_TABLE.ball_diameter
+    normal = pot_chance(40, 1.2, 1.25, 0.03, 0.00025, d)
+    assert normal == pot_chance(40, 1.2, 1.25, 0.03, 0.00025, d, POOL_TABLE.corner_pocket_opening)
+    four_inch = pot_chance(40, 1.2, 1.25, 0.03, 0.00025, d, 0.1016)
+    assert pot_chance(40, 1.2, 1.25, 0.03, 0.00025, d, 0.09) == four_inch < pot_chance(40, 1.2, 1.25, 0.03, 0.00025, d, 0.108) < normal
+
+
+def test_next_pot_chance_uses_the_tables_own_pockets(pool_physics):
+    from mr147.physics import PhysicsSimulator
+    from mr147.pool.table import with_pockets
+
+    small = with_pockets(POOL_TABLE, 0.1016, 0.1143)
+    physics = PhysicsSimulator(small)
+    table = TableState({"white": (0.2, 0.3), "2": (-0.6, -0.2)})
+    on_small = geo.next_pot_chance(table, ["2"], physics.pockets, small, PocketWindows(physics), 0.03, 0.0005)
+    on_normal = geo.next_pot_chance(table, ["2"], pool_physics.pockets, POOL_TABLE, PocketWindows(pool_physics), 0.03, 0.0005)
+    assert 0 < on_small < on_normal
+
+
 def test_next_pot_chance_prefers_the_easier_leave(pool_physics, windows):
     pockets, game = pool_physics.pockets, POOL_TABLE
     easy = TableState({"white": (-0.6, -0.3), "2": (-0.95, -0.45)})  # short and almost straight into the corner
