@@ -49,6 +49,9 @@ double-click `live-demo.bat` (it uses your trained models in `models/`). Anywher
 
     uv run --extra robot python -m mr147.pool.play --live
 
+To keep it ready on a home Linux server, starting only when someone opens the page, see
+`deploy/laptop/README.md`.
+
 The planner never sees the robot. It says what the cue must do (direction, speed,
 tip position, cue tilt) and `mr147/robot_body` works out how this robot does it.
 The robot is described in `robot_body/two_arm.urdf`. The layer above only relies on
