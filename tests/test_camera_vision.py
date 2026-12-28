@@ -131,3 +131,32 @@ def test_two_pockets_fix_the_pose_when_the_body_knows_height_and_roll():
     # The pockets-only fit (the old way) can't use just two.
     assert refine_pose(rough, boxes, body=None, min_landmarks=2).camera is rough
     assert refine_pose(rough, boxes).camera is rough  # default: 3 pockets wanted
+
+
+def test_one_ball_placed_badly_in_one_look_does_not_become_two():
+    from mr147.interfaces.vision import Detection, DetectionFrame
+
+    a, b = (PinholeCamera.looking_at((x, 1.2, 0.8), (0, 0, 0), 65, 1280, 720) for x in (-1.8, 1.8))
+    old = DetectionFrame((Detection("5", 0.735, 0.123, 0.95), Detection("3", 0.0, 0.0, 0.9), Detection("4", 0.0571, 0.0, 0.9)), game="pool")
+    new = DetectionFrame((Detection("5", 0.774, 0.100, 0.9), Detection("3", 0.0, 0.0, 0.9), Detection("4", 0.0571, 0.0, 0.9)), game="pool")
+    merged = merge_frames(old, a, new, b, T.POOL, times_seen=lambda xy: 2)
+    assert sorted(str(d.colour) for d in merged.detections) == ["3", "4", "5"]  # touching balls stay two
+
+
+def test_a_camera_place_that_does_not_fit_is_not_believed(table_and_vision, monkeypatch):
+    from dataclasses import replace
+
+    from mr147.vision import camera_vision
+
+    _, vision = table_and_vision
+    before = len(vision.observe().detections)
+    refine = camera_vision.refine_pose
+
+    def wrong(rough, *a, **k):
+        fit = refine(rough, *a, **k)
+        moved = replace(fit.camera, t=fit.camera.t + np.array([1.0, 0.0, 0.0]))
+        return replace(fit, camera=moved, pixel_error=3.0)
+
+    monkeypatch.setattr(camera_vision, "refine_pose", wrong)
+    frame = vision.request_better_view(ViewRequest(("look again",), ((0.0, 0.0),)))
+    assert len(frame.detections) >= before

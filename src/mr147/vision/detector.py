@@ -63,12 +63,18 @@ class YoloDetector:
         self.image_size = image_size
         self.device = device
 
-    def detect(self, image: np.ndarray) -> list[PixelDetection]:
+    def detect_near(self, image: np.ndarray) -> list[PixelDetection]:
+        """For a picture from close by (the robot leaning over the table). The finder learnt from
+        balls seen from further off and misses very big ones, so it looks at a half-size copy.
+        The reader still gets the full picture."""
+        return self.detect(image, self.image_size // 2)
+
+    def detect(self, image: np.ndarray, image_size: int | None = None) -> list[PixelDetection]:
         bgr = np.ascontiguousarray(image[..., ::-1])  # ultralytics expects OpenCV colour order
         # Ask for every name the model considers (down to a low score), not just the
         # best one, then gather the boxes that sit on the same ball.
         result = self.model.predict(bgr, conf=min(self.min_confidence, CANDIDATE_SCORE),
-                                    imgsz=self.image_size, device=self.device, verbose=False)[0]
+                                    imgsz=image_size or self.image_size, device=self.device, verbose=False)[0]
         raw = [PixelDetection(self.names[int(cls)], tuple(box), float(conf))
                for box, cls, conf in zip(result.boxes.xyxy.tolist(), result.boxes.cls.tolist(),
                                          result.boxes.conf.tolist())]

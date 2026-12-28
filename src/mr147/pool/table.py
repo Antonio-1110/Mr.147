@@ -128,6 +128,15 @@ def is_behind_head_string(position: Position) -> bool:
     return position[0] < HEAD_STRING_X and is_on_table(position)
 
 
+def free_head_spot(balls: list[Position]) -> Position:
+    """Where to put the cue ball behind the head string: the head spot, or the nearest place along
+    the string with room for it (another ball may lie there)."""
+    room = 1.5 * POOL_TABLE.ball_diameter
+    steps = sorted((k * 0.03 for k in range(-18, 19)), key=abs)
+    return next(((HEAD_STRING_X, y) for y in steps
+                 if all(math.dist((HEAD_STRING_X, y), b) >= room for b in balls)), HEAD_SPOT)
+
+
 def respot_position(occupied: list[Position]) -> Position:
     """Where a respotted ball goes: the foot spot, or the nearest free place behind it
     on the centre line, towards the foot cushion."""

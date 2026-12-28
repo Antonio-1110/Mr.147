@@ -60,6 +60,7 @@ class RobotCamera(Protocol):
 @dataclass
 class VisionSettings:
     min_pockets_for_pose: int = 3  # fewer pockets than this: trust the robot's own pose
+    most_body_error: float = 0.12  # metres; the body's sense of where the head is isn't further off than this
     no_pose_fix_penalty: float = 0.6  # confidence multiplier when the pose couldn't be checked
     far_distance: float = 3.0  # metres; balls further away get a little less confidence
     same_ball_distance: float = 0.045  # metres; two looks this close are the same ball
@@ -102,6 +103,7 @@ class Look:
     pinned: bool  # are the positions tied to the table (pockets, or lined up with a look that was)?
     body: PinholeCamera | None = None  # where the robot's body thought the camera was
     found_here: tuple[Detection, ...] = ()  # the balls in this picture alone (frame may be merged)
+    leaning: bool = False  # bent over the table: says which ball is which, not where
 
 
 class BallHistory:
@@ -207,15 +209,13 @@ class CameraVision:
         # Which ball is it? Lean over it, one ball at a time (once each). Anything else, such as
         # "did it drop?", needs a wide view.
         spec, r = self.spec, self.spec.ball_r
-        leaned = [look.pose_fit.camera for look in self.looks if is_leaning(look.pose_fit.camera.position, spec)]
+        leaned = [look.pose_fit.camera for look in self.looks if look.leaning]
         unread = [p for p in request.unclear if not any(cam.sees((*p, r), margin=-40) for cam in leaned)]
         if unread and self.settings.lean_over:
             pose = choose_view(unread[:1], known, spec, self.settings, stood=stood, which_ball=True)
         else:
             pose = choose_view(request.look_closer, known, spec, replace(self.settings, lean_over=False), stood=stood)
-        # From close by few pockets are in view, but the robot's own sense of where its head is helps.
-        few = 2 if is_leaning(pose.pos, spec) else 3
-        return self._sharpened(self._look_again(pose, "closer look", few))
+        return self._sharpened(self._look_again(pose, "closer look", leaning=is_leaning(pose.pos, spec)))
 
     def hidden_places(self, step: float = 0.12, looks_needed: int = 2) -> tuple[tuple[float, float], ...]:
         """Spots on the cloth where a ball could lie without the looks so far having settled it:
@@ -270,7 +270,7 @@ class CameraVision:
             return frame
         # A picture that shows hardly any pockets or known balls starts centimetres off, too far
         # for the edges to be told apart: leave it out.
-        looks = [look for look in self.looks if look.pose_fit.landmarks_used >= 2]
+        looks = [look for look in self.looks if look.pose_fit.landmarks_used >= 2 and not look.leaning]
         if not looks:
             return frame
         pictures = [Picture(look.image, look.pose_fit.camera, look.body) for look in looks]
@@ -289,17 +289,17 @@ class CameraVision:
     def camera_pose(self) -> CameraPose:
         return getattr(self.camera, "pose", None) or self._last_pose
 
-    def _look_again(self, pose: CameraPose, name: str, min_landmarks: int = 3) -> DetectionFrame:
+    def _look_again(self, pose: CameraPose, name: str, leaning: bool = False) -> DetectionFrame:
         previous = self.last_look
         self.camera.move_to(pose)
         # The balls haven't moved since the last look, so the ones we already placed
         # help pin down where the camera is now, even if few pockets are in view.
         reference = previous.frame if previous is not None and previous.pinned else None
-        look = self._look(name, reference, min_landmarks)
+        look = self._look(name, reference, 2 if leaning else 3, leaning)
         self.looks.append(look)
         if previous is None:
             return look.frame
-        if previous.pinned and not look.pinned:
+        if look.leaning or (previous.pinned and not look.pinned):
             # This picture couldn't pin down where the camera was (too few pockets or
             # known balls in view), so its positions may be centimetres off. Don't let
             # it spoil a good look: keep the places, only learn from what it shows of each ball.
@@ -315,19 +315,32 @@ class CameraVision:
 
     # ---- one picture -----------------------------------------------------------------
 
-    def _look(self, name: str, reference: DetectionFrame | None = None, min_landmarks: int = 3) -> Look:
+    def _look(self, name: str, reference: DetectionFrame | None = None, min_landmarks: int = 3,
+              leaning: bool = False) -> Look:
         image, rough_pose = self.camera.capture()
         self._last_pose = rough_pose
         w, h = image.shape[1], image.shape[0]
-        found = self.detector.detect(image)
+        found = (getattr(self.detector, "detect_near", self.detector.detect) if leaning else self.detector.detect)(image)
         rough = PinholeCamera.from_pose(rough_pose, w, h)
         known = match_known_balls(rough, found, reference, self.spec) if reference else []
         fit = refine_pose(rough, [d.box for d in found if d.name == "pocket"], self.spec, known_balls=known,
                           min_landmarks=min_landmarks)
         pinned = fit.landmarks_used >= self.settings.min_pockets_for_pose
         frame = self.to_frame(found, fit, name, pinned)
+        lost = np.linalg.norm(fit.camera.position - rough.position) > self.settings.most_body_error
+        if self.dropped_off_table > 1 or (leaning and lost):
+            # It would put several balls beside the table (say, one pocket taken for another): once
+            # that made five balls "vanish". A poor fit alone is no reason: it still beats the body's sense.
+            fits_worse = self.dropped_off_table
+            by_body = PoseFit(rough, 0, math.nan, {})
+            unpinned = self.to_frame(found, by_body, name, False)
+            if lost or self.dropped_off_table < fits_worse:  # (else they really are off this table)
+                fit, pinned, frame = by_body, False, unpinned
+        if leaning:  # too little of the table in view to place balls by: only says which ball is which
+            pinned = False
         self.clock += 1.0
-        look = Look(image, found, fit, frame, pinned=pinned, body=rough, found_here=frame.detections)
+        look = Look(image, found, fit, frame, pinned=pinned, body=rough, found_here=frame.detections,
+                    leaning=leaning)
         self.last_look = look
         return look
 
@@ -452,6 +465,10 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
         hidden = in_view and _line_blocked(new_cam.position, p, new_balls, spec.ball_r)
         if not in_view or hidden or (times_seen is not None and times_seen(o.position) >= 2):
             out.append((o.x, o.y, _scores(o)))
+    # Two balls can't be closer than a ball's width: that is one ball placed badly in one of the looks.
+    out.sort(key=lambda b: -max(b[2].values(), default=0.0))
+    out = [b for i, b in enumerate(out)
+           if all(math.dist(b[:2], better[:2]) > 0.85 * spec.ball_d for better in out[:i])]
     game = new.game or spec.game
     return DetectionFrame(tuple(name_balls(out, game, in_play, names_in_game, history)), timestamp=new.timestamp,
                           camera_view="merged", game=game)
@@ -585,9 +602,9 @@ def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
     """Pick where to put the head to see the uncertain spots clearly.
 
     Prefers being close to the places in question, with no other ball blocking the line of
-    sight, and pictures that show 3 things whose place is known (pockets, or balls that aren't
-    in question): else we can't tell where the camera was. For that the robot may look a
-    little past the spot. Standing, crouching beside the table, or leaning over it (the
+    sight, and pictures that show 3 pockets: else we can't tell where the camera was. (Balls
+    placed before are no substitute: spots chosen for those often could not be pinned down.)
+    For that the robot may look a little past the spot. Standing, crouching beside the table, or leaning over it (the
     closest, and it looks down on the balls instead of along the cloth).
 
     stood: camera positions already used on this table. The same picture again says little new,
@@ -600,8 +617,7 @@ def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
     targets = np.array([[p[0], p[1], r] for p in look_closer] or [[0.0, 0.0, 0.0]], float)
     centre = targets.mean(axis=0)
     balls = np.array([[p[0], p[1], r] for p in known_balls], float).reshape(-1, 3)
-    in_question = np.linalg.norm(balls[:, None] - targets, axis=2).min(axis=1) < 2 * r
-    landmarks = np.vstack([np.array([[px, py, 0.0] for px, py, _ in spec.pockets]), balls[~in_question]])
+    landmarks = np.array([[px, py, 0.0] for px, py, _ in spec.pockets])
     points = np.vstack([landmarks, targets])
     beside = [(x, y, h - spec.cloth_height) for x, y in candidate_views(spec, s)
               for h in (s.standing_eye_height, s.crouched_eye_height)]
@@ -624,7 +640,7 @@ def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
             seen = (np.isfinite(px) & (px >= 40) & (px <= (cam.width - 40, cam.height - 40))).all(axis=1)
             known = int((seen[:len(landmarks)] & near).sum())
             missed = 1 - float(seen[len(landmarks):].mean())
-            total = score + (0.2 * max(0, 3 - known) if which_ball else 2.0 if known < 3 else 0.0) + 5 * missed + 0.2 * towards_middle
+            total = score + (2.0 if known < 3 and not which_ball else 0.0) + 5 * missed + 0.2 * towards_middle
             if total < best_score:
                 best, best_look_at, best_score = eye, look_at, total
     return CameraPose(tuple(float(v) for v in best), tuple(float(v) for v in best_look_at), fov_h)

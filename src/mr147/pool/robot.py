@@ -29,7 +29,7 @@ from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
 from mr147.pool.shot_goals import eight_ball_goal, eight_ball_goals_by_group, nine_ball_goal, ten_ball_goal
-from mr147.pool.table import HEAD_SPOT, Position, respot_position
+from mr147.pool.table import Position, free_head_spot, respot_position
 from mr147.pool.ten_ball import TenBallGame
 from mr147.shot_planner import ShotPlanner
 from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, TEN_BALL_BALLS, FrameCheck, TableMemory
@@ -168,13 +168,15 @@ class PoolRobot:
 
     def _play_one_shot(self) -> str | None:
         table = self.memory.table
+        if not self.game.on_table:
+            return "every ball the robot knows of is gone"  # it lost track of one
         goal = self._goal()
         placed = None
         if self._hand_in_kitchen:  # scratched on the break: cue ball goes behind the head string
             self._hand_in_kitchen = False
             placed = self._place_and_plan(table, goal, behind_head_string=True)
             if placed is None:  # nothing to pot from there: put it on the head spot and push out
-                self.hand.place_ball("white", HEAD_SPOT)
+                self.hand.place_ball("white", free_head_spot([p for b, p in table.positions.items() if b != "white"]))
                 self._look(first=False)
                 table = self.memory.table
             elif isinstance(self.game, NineBallGame):
@@ -188,6 +190,8 @@ class PoolRobot:
                 return "ball in hand, but no pot anywhere"
             spot, plan = placed
             self.hand.place_ball("white", spot)
+        elif "white" not in table.positions:
+            return "can't find the cue ball"
         else:
             if self._choosing_group():
                 plan = self.planner.plan_between(table, eight_ball_goals_by_group(self.game))
