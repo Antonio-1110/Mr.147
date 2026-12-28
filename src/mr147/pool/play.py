@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> None:
                              "the time on a hand rack; the default centre break about 64%%)")
     parser.add_argument("--middle-pocket-break", action="store_true",
                         help="9-ball: rack with the 9 on the foot spot and break from the side to send the 1 into the "
-                             "middle pocket on the other side (84-90%% with 0.01-0.03 mm between racked balls; needs "
+                             "middle pocket on the other side (78-93%% with 0.01-0.03 mm between racked balls; needs "
                              "such a rack, so it changes the default --rack-gap to 0.00003). The cue ball is put down "
                              "a little off (--place-error-mm) and the robot looks and re-aims")
     parser.add_argument("--place-error-mm", type=float, default=None,

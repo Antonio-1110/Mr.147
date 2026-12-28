@@ -105,15 +105,16 @@ TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 
 # 9-ball, the professionals' cut break: 9 on the foot spot, cue ball off to one side, a cut on the
 # 1 that sends it across into the middle pocket on the other side. A little backspin keeps the
-# cue ball up. 2026-12-28 study, 700 racks it was not chosen on for each gap up to 0.05, today's arm, cue ball
-# placed 2 mm off and the shot re-aimed at where it lies (BreakPlanner.aim_again):
+# cue ball up. 2026-12-29 study, 300-500 racks per gap that it was not chosen on, today's arm, cue
+# ball placed 2 mm off and the shot re-aimed at where it lies (BreakPlanner.aim_again):
 #   gap between balls (mm)    0    0.01  0.02  0.03  0.04  0.05  0.1  0.5
-#   1 in that middle pocket   69%  87%   90%   84%   67%   51%   24%  6%
-#   some ball drops, no foul  82%  90%   92%   89%   80%   71%   60%  47%
-# Without re-aiming the best of these is 74%. Only for a template rack. Against (0.35, 0.7, 9.0,
-# 0.05), also re-aimed, on the same racks at 0-0.05 mm: 74% against 70%, scratches 6% against 11%.
+#   1 in that middle pocket   69%  90%   93%   78%   60%   43%   20%  8%
+#   some ball drops, no foul  81%  93%   94%   88%   76%   69%   53%  33%
+# Only for a template rack. Speed: 6.5 m/s of cue sends the cue ball off at 9.7 m/s (22 mph). At
+# 7.5 (11.2 m/s, 25 mph) the 1 goes in as often on gaps of 0.01-0.03 mm but the cue ball
+# scratches twice as often (6% against 3%); under 6 the rack opens less, at 3-4 the 1 misses more.
 MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.45, 0.55, 7.5, -0.12),
+    (0.45, 0.55, 6.5, -0.12),
 )
 KNOWN_BREAKS = {"middle_pocket": MIDDLE_POCKET_BREAKS, "nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
