@@ -121,7 +121,7 @@ function make3D(cv3, DATA, ballColours, tableColours) {
   }
 
   // ---- robot: the joints are the simulator's, the shells over them are drawn here by name
-  const joints = [], base = new THREE.Group(); let eyeLink = null, cueLink = null, headLink = null; scene.add(base);
+  const joints = [], base = new THREE.Group(); let eyeLink = null, cueLink = null, tube = null, headLink = null; scene.add(base);
   const shell = paint("#f2efec", 0.28, {metalness: 0.05}), dark = paint("#25191d", 0.42, {metalness: 0.45}), glass = paint("#12080c", 0.06, {metalness: 0.2}), glow = new THREE.MeshBasicMaterial({color: linear("#fff4dc"), toneMapped: false}), rubber = paint("#1b1215", 0.8);
   const turned = (o, xyz, rpy) => { o.position.set(...xyz); o.rotation.set(rpy[0], rpy[1], rpy[2], "ZYX"); return o; };
   const lathe = (pts, mat, parent, flat = 1) => { const g = new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(p[0], p[1])), 44); g.rotateX(Math.PI / 2); if (flat !== 1) { g.scale(flat, 1, 1); g.computeVertexNormals(); } return add(g, mat, parent); };
@@ -187,7 +187,9 @@ function make3D(cv3, DATA, ballColours, tableColours) {
       if (l.joint != null) joints[l.joint] = [groups[l.name], new THREE.Vector3(...l.axis)];
     }
   }
-  function pose(p) { base.position.set(p.base[0], p.base[1], 0); base.rotation.z = p.base[2]; p.angles.forEach((a, i) => joints[i][0].quaternion.setFromAxisAngle(joints[i][1], a)); base.updateMatrixWorld(true); }
+  if (cueLink) { tube = new THREE.Group(); tube.position.x = R.cue_butt ?? -0.27; cueLink.add(tube); barrel(0.0155, 1, paint("#8d9299", 0.3, {metalness: 0.7}), tube, "x").position.x = -0.5; }  // pushed onto the butt for far shots
+  function pose(p) { base.position.set(p.base[0], p.base[1], 0); base.rotation.z = p.base[2]; if (cueLink) { cueLink.position.x = p.extension || 0; tube.visible = p.extension > 0.01; tube.scale.x = p.extension || 1; }
+    p.angles.forEach((a, i) => joints[i][0].quaternion.setFromAxisAngle(joints[i][1], a)); base.updateMatrixWorld(true); }
 
   // a cue with nobody holding it, for the shots the body can't reach
   const ghost = new THREE.Group(); scene.add(ghost);

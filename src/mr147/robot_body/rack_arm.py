@@ -1,8 +1,10 @@
-"""Let the robot body play a whole rack: it swings the shots it can reach, and says so when it can't.
+"""Let the robot body play a whole rack.
 
-The body only reaches about a third of the shots on a pool table. When it can't make a shot,
-the plain simulated arm plays it instead (a cue with no robot behind it), so the rack goes on,
-and `on_swing` is told which of the two it was. The replay page shows the difference.
+It swings each shot with its motors, pushing an extension onto the cue when the cue ball is far
+from every edge. Two kinds of shot it can only act out: a break faster than its motors can turn,
+and side spin with the cue raised over a rail (that curves the cue ball, and the planner doesn't
+allow for it). It makes those movements too, but the plain simulated arm decides how the balls
+roll. `on_swing` is told which it was, and the replay page says so.
 """
 
 import math
@@ -12,13 +14,15 @@ from xml.etree import ElementTree as ET
 import numpy as np
 
 from mr147.interfaces.cue_arm import CueArm, Shot
-from mr147.robot_body.body import RobotBody
+from mr147.robot_body.body import RobotBody, Stance
 from mr147.robot_body.cue_arm import CannotPlayShot, RobotCueArm
 from mr147.robot_body.cue_pose import RAIL_WIDTH, ball_centre, cue_pose
-from mr147.robot_body.stroke import TIME_STEP
+from mr147.robot_body.stroke import TIME_STEP, aim_error_deg, joint_path, stroke_travel
 from mr147.table_memory.table_state import TableState
 
 SWING_FPS = 60
+EXTENSIONS = (0.35, 0.7, 1.05, 1.4, 1.75)  # metres
+STRAIGHT_DEG = 0.05  # a swing further off its line than this is not worth playing
 
 
 class _Keep:
@@ -29,49 +33,82 @@ class _Keep:
 
 
 class BodyWhenItReaches:
-    """A CueArm: the body where it can, the plain arm (`strike`) where it can't.
+    """A CueArm: the body's own stroke where its motors can make it, the plain arm (`strike`) where not.
 
     true_table: where the balls are. The body stands and reaches by these; the aim still comes
                 from the planner, so from what the camera saw.
     strike:     rolls the balls (the simulated table, which also adds its usual arm error).
-    on_swing:   gets a dict about each shot, just before the balls roll (see _describe).
+    on_swing:   gets a dict about each shot, just before the balls roll.
     """
 
     def __init__(self, body: RobotBody, true_table: Callable[[], TableState], strike: CueArm,
                  on_swing: Callable[[dict], None] | None = None):
         self.body, self.true_table, self.strike, self.on_swing = body, true_table, strike, on_swing
-        self.reached = self.shots = 0
+        self.bodies = [body] + [RobotBody(body.table, body.description, e) for e in EXTENSIONS]
+        self.reached = self.acted = self.shots = 0  # its own strokes, those it only acted out, all
 
     def play(self, shot: Shot) -> None:
-        kept = _Keep()
-        arm = RobotCueArm(self.body, self.true_table, kept)
-        reason = ""
-        try:
-            arm.play(shot)
-        except CannotPlayShot as why:
-            reason = str(why)
         self.shots += 1
-        self.reached += kept.shot is not None
+        played, swing = self._own_stroke(shot)
+        if played is None:
+            swing = self._acted_out(shot, reason=swing) or self._cue_alone(shot, reason=swing)
+        self.reached += played is not None
+        self.acted += bool(swing.get("acted"))
         if self.on_swing:
-            self.on_swing(self._describe(shot, arm if kept.shot is not None else None, reason))
-        self.strike.play(kept.shot or shot)
+            a = math.radians((played or shot).direction_deg)
+            self.on_swing({"axis": _round((math.cos(a), math.sin(a), 0.0), 5)} | swing)
+        self.strike.play(played or shot)
 
-    def _describe(self, shot: Shot, arm: RobotCueArm | None, reason: str) -> dict:
-        if arm is None:  # just the cue line: metres, z up from the floor
-            state = self.true_table()
-            pose = cue_pose(shot, state, self.body.table)
-            if pose is not None:
-                tip, axis = pose.tip_at_contact, pose.axis
-            else:
-                a = math.radians(shot.direction_deg)
-                axis = np.array([math.cos(a), math.sin(a), 0.0])
-                tip = ball_centre(state.positions["white"], self.body.table) - self.body.table.ball_radius * axis
-            return {"reached": False, "reason": reason, "tip": _round(tip), "axis": _round(axis, 5)}
-        stroke, stance = arm.last_stroke, arm.last_reach.stance
+    def _own_stroke(self, shot: Shot) -> tuple[Shot | None, dict | str]:
+        """What the cue tip did, and the swing. Or None, and why it can't."""
+        reasons = []
+        for body in self.bodies:
+            kept = _Keep()
+            arm = RobotCueArm(body, self.true_table, kept)
+            try:
+                arm.play(shot)
+            except CannotPlayShot as why:
+                reasons.append(str(why))
+                if "side spin" in reasons[-1] or "faster" in reasons[-1] or "in the cue's way" in reasons[-1]:
+                    break  # a longer cue won't change that
+                continue
+            stroke = arm.last_stroke
+            if abs(aim_error_deg(arm.last_reach.pose.shot, stroke.played)) > STRAIGHT_DEG:
+                reasons.append("its arm can't swing straight from there")
+                continue
+            return kept.shot, self._swing(body, arm.last_reach.stance, stroke.angles, stroke.contact_time)
+        return None, reasons[-1]
+
+    def _acted_out(self, shot: Shot, reason: str) -> dict | None:
+        """The same movement without the motors: the joints simply follow the path."""
+        if "both get onto" in reason:
+            return None  # the hands don't fit, whoever moves them
+        for body in self.bodies:
+            reach = RobotCueArm(body, self.true_table, _Keep()).can_play(shot, in_principle=True)
+            if reach.ok:
+                times, angles = joint_path(reach.stance, shot.speed)
+                contact = next(t for t, travel in zip(times, stroke_travel(shot.speed, times)) if t > 0.9 and travel >= 0)
+                return self._swing(body, reach.stance, angles, float(contact)) | {"acted": reason}
+        return None
+
+    @staticmethod
+    def _swing(body: RobotBody, stance: Stance, angles: np.ndarray, contact: float) -> dict:
         every = round(1 / (SWING_FPS * TIME_STEP))
         return {"reached": True, "base": _round(stance.base), "fps": 1 / (every * TIME_STEP),
-                "angles": [_round(row) for row in stroke.angles[::every]],
-                "contact": round(stroke.contact_time, 4)}
+                "angles": [_round(row) for row in angles[::every]],
+                "contact": round(contact, 4), "extension": body.extension}
+
+    def _cue_alone(self, shot: Shot, reason: str) -> dict:
+        """Just the cue line, with nobody holding it: metres, z up from the floor."""
+        state = self.true_table()
+        pose = cue_pose(shot, state, self.body.table)
+        if pose is not None:
+            tip, axis = pose.tip_at_contact, pose.axis
+        else:
+            a = math.radians(shot.direction_deg)
+            axis = np.array([math.cos(a), math.sin(a), 0.0])
+            tip = ball_centre(state.positions["white"], self.body.table) - self.body.table.ball_radius * axis
+        return {"reached": False, "reason": reason, "tip": _round(tip), "axis": _round(axis, 5)}
 
 
 def drawing_of(body: RobotBody) -> dict:
@@ -96,7 +133,7 @@ def drawing_of(body: RobotBody) -> dict:
             axis=numbers(joint.find("axis"), "xyz") if joint.find("axis") is not None else None,
             joint=body.joints.index(name) if name in body.joints else None)
     return {"links": list(links.values()), "carry": _round(carrying_pose(body)), "rail_width": RAIL_WIDTH,
-            "cloth_height": body.table.cloth_height, "neck": [body.joints.index(n) for n in body.description.neck]}
+            "cloth_height": body.table.cloth_height, "cue_butt": body.description.cue_butt, "neck": [body.joints.index(n) for n in body.description.neck]}
 
 
 def carrying_pose(body: RobotBody) -> np.ndarray:

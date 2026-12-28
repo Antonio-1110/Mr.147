@@ -287,7 +287,7 @@ def main(argv: list[str] | None = None) -> None:
             summary = (f"Cleared: {report.balls_potted} balls in {report.shots} shots" if report.won
                        else f"Stopped after {report.balls_potted} balls in {report.shots} shots ({report.note})")
             if args.body:
-                print(f"the robot body played {body_arm.reached} of {body_arm.shots} shots itself")
+                print(f"the robot's motors played {body_arm.reached} of {body_arm.shots} shots, and it acted out {body_arm.acted} more")
             if show:
                 show.finish(summary)
             else:

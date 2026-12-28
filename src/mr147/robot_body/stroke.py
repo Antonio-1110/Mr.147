@@ -67,11 +67,16 @@ class StrokeResult:
     contact_time: float | None
 
 
+def stroke_travel(speed: float, times: np.ndarray) -> np.ndarray:
+    """Where the tip should be along the stroke at each time."""
+    pieces = stroke_profile(speed)
+    return np.array([travel_at(pieces, t) for t in times])
+
+
 def joint_path(stance: Stance, speed: float) -> tuple[np.ndarray, np.ndarray]:
     """Joint angles over time: the stance's checked path, timed with the stroke profile."""
-    pieces = stroke_profile(speed)
-    times = np.arange(0.0, sum(p[0] for p in pieces), TIME_STEP)
-    wanted = np.array([travel_at(pieces, t) for t in times])
+    times = np.arange(0.0, sum(p[0] for p in stroke_profile(speed)), TIME_STEP)
+    wanted = stroke_travel(speed, times)
     path = np.column_stack([np.interp(wanted, stance.travels, stance.path[:, j]) for j in range(stance.path.shape[1])])
     return times, path
 

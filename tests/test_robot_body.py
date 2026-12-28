@@ -97,7 +97,7 @@ def test_the_bridge_and_tip_are_on_the_cue_line(body):
         assert np.linalg.norm(np.cross(position - pose.tip_at_contact, pose.axis)) < 0.001, name
 
 
-def test_a_ball_in_the_middle_of_the_table_is_out_of_reach(body):
+def test_a_ball_in_the_middle_of_the_table_is_out_of_reach_without_an_extension(body):
     table_side = Records()
     arm = RobotCueArm(body, lambda: only_cue_ball(0.0, 0.0), table_side)
     assert not arm.can_play(Shot(0, 1.0)).ok
@@ -143,8 +143,8 @@ def test_a_stroke_too_fast_for_the_joints_is_refused(body):
     assert not reach.ok and "faster" in reach.reason
 
 
-def test_a_rack_goes_on_when_the_body_cannot_reach(tmp_path):
-    """The body plays what it reaches, the plain arm plays the rest, and the page is told which."""
+def test_the_body_holds_the_cue_for_every_shot(tmp_path):
+    """Near, far with an extension, and a break too fast for its motors, which it only acts out."""
     import json
 
     from mr147.physics import PhysicsSimulator
@@ -160,19 +160,48 @@ def test_a_rack_goes_on_when_the_body_cannot_reach(tmp_path):
     arm.play(Shot(0, 1.0))
     easy = table.last_shot_played
     table.place_ball("white", (0.3, 0.0))
-    arm.play(Shot(0, 1.0))  # the middle of the table, along its length: too far from any edge
+    arm.play(Shot(0, 1.0))  # the middle of the table, along its length: needs an extension
+    far = table.last_shot_played
+    table.place_ball("white", (-0.67, 0.0))
+    arm.play(Shot(0, 9.0))
 
-    assert (arm.reached, arm.shots) == (1, 2)
-    assert easy.speed == pytest.approx(1.0, abs=0.02) and easy != Shot(0, 1.0)  # what the tip did, not what was asked
-    assert table.last_shot_played == Shot(0, 1.0)
+    assert (arm.reached, arm.acted, arm.shots) == (2, 1, 3)
+    for shot in (easy, far):  # what the tip did, not what was asked
+        assert shot != Shot(0, 1.0) and shot.speed == pytest.approx(1.0, abs=0.02)
+        assert shot.direction_deg == pytest.approx(0, abs=0.05)
+    assert table.last_shot_played == Shot(0, 9.0)
     data = timeline.to_json("")
-    assert [e["kind"] for e in data["events"]] == ["body", "shot", "body", "shot"]
-    swung, loose = data["events"][0], data["events"][2]
-    assert swung["reached"] and len(swung["angles"][0]) == len(arm.body.joints)
-    assert not loose["reached"] and loose["reason"]
+    assert [e["kind"] for e in data["events"]] == ["body", "shot"] * 3
+    near, far, fast = data["events"][::2]
+    assert near["extension"] == 0 < far["extension"]
+    assert "faster" in fast["acted"] and "acted" not in near
+    assert all(e["reached"] and len(e["angles"][0]) == len(arm.body.joints) for e in (near, far, fast))
+    assert fast["axis"] == [1, 0, 0]  # the page aims its camera by this when there is no plan, as on the break
     json.dumps(data)
 
 
+def test_an_extension_moves_the_hands_back_but_not_the_tip():
+    table, shot = only_cue_ball(-1.45, -0.35), Shot(95, 1.0)
+    grips = []
+    for extension in (0.0, 0.35):
+        body = RobotBody(SNOOKER_TABLE, extension=extension)
+        reach = RobotCueArm(body, lambda: table, Records()).can_play(shot)
+        assert reach.ok, reach.reason
+        body.place(reach.stance.base)
+        body.set_angles(reach.stance.angles)
+        tip, grip = body.point("cue_tip")[0], body.point("grip")[0]
+        assert np.linalg.norm(tip - reach.pose.tip(-0.005)) < 0.001
+        grips.append(np.linalg.norm(tip - grip))
+    assert grips[1] - grips[0] == pytest.approx(0.35, abs=1e-6)
+
+
+def test_the_cue_is_upright_for_walking():
+    from mr147.pool.table import POOL_TABLE
+    from mr147.robot_body.rack_arm import carrying_pose
+
+    body = RobotBody(POOL_TABLE)
+    body.set_angles(carrying_pose(body))
+    assert body.point("cue_tip")[1][2, 0] > 0.999
 def test_the_cue_is_upright_for_walking():
     from mr147.pool.table import POOL_TABLE
     from mr147.robot_body.rack_arm import carrying_pose

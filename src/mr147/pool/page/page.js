@@ -98,6 +98,7 @@ function walk(from, to) { // the way round the table from one spot to another
 const STAND = ROBOT && ROBOT.carry, outside = ([x, y], aim) => { const p = pathPoint(onPath([x, y])); return [...p, aim]; };
 function tilted(angles, tilt) { const a = angles.slice(); a[ROBOT.neck[1]] = tilt; return a; }
 let here = [-PX, -0.3, 0];  // where the robot ended the last shot
+const ended = s => Object.assign(s.act.play.slice(), s.body && s.body.reached ? {angles: s.body.angles[s.body.angles.length - 1], extension: s.body.extension} : {});
 function prepare(s) {  // when everything in this step happens
   const think = s.waiting ? 0 : s.plan && s.plan.options && s.plan.options.length ? THINK : 2;
   if (ROBOT) {
@@ -108,10 +109,10 @@ function prepare(s) {  // when everything in this step happens
     if (b && b.reached) play = [b.base[0], b.base[1], b.base[2] * Math.PI / 180];
     else { const a = b ? b.axis : [1, 0], t = b ? b.tip : [cue[0] / 1000, cue[1] / 1000]; play = outside([t[0] - 1.6 * a[0], t[1] - 1.6 * a[1]]); play[2] = Math.atan2(t[1] - play[1], t[0] - play[0]); }
     if (!s.from) s.from = here;
-    const way1 = walk(s.from, lookAt), way2 = walk(lookAt, play), d = s.act = {from: s.from, fromAngles: s.from.angles, t0: s.from.angles ? 0.9 : 0, way1, lookAt, way2, play};
+    const way1 = walk(s.from, lookAt), way2 = walk(lookAt, play), d = s.act = {from: s.from, fromAngles: s.from.angles, fromTube: s.from.extension || 0, t0: s.from.angles ? 0.9 : 0, way1, lookAt, way2, play};
     d.t1 = d.t0 + way1.seconds; d.think = d.t1 + LOOK; d.t2 = d.think + think; d.t3 = d.t2 + way2.seconds; d.t4 = d.t3 + SETTLE;
     s.strike = d.t4 + (b && b.reached ? b.contact : 0.95);
-    if (!s.waiting) { here = play.slice(); here.angles = b && b.reached ? b.angles[b.angles.length - 1] : null; }
+    if (!s.waiting) { here = ended(s); }
     s.starts = [0, d.think, d.t2, d.t4 + (b && b.reached ? Math.max(0, b.contact - 0.7) : 0.3)];
   } else { s.strike = LOOK + think + 1.4; s.starts = [0, LOOK, LOOK + think, s.strike - 0.4]; }
   const rolled = s.strike + (s.shot.frames.length - 1) / FPS;
@@ -120,14 +121,15 @@ function prepare(s) {  // when everything in this step happens
 const phaseAt = (s, t) => { let i = 4; while (i > 0 && t < s.starts[i] - 1e-6) i--; return s.waiting ? 0 : i; };
 function robotAt(s, t) {
   const d = s.act, b = s.body, up = tilted(STAND, 0.62);
-  if (t < d.t0) return {base: d.from, angles: mix(d.fromAngles, up, ease(t / d.t0))};
+  if (t < d.t0) return {base: d.from, angles: mix(d.fromAngles, up, ease(t / d.t0)), extension: d.fromTube * (1 - ease(t / d.t0))};
   if (t < d.t1) return {base: d.way1.at((t - d.t0) / d.way1.seconds), angles: up};
   if (t < d.t2) { const a = tilted(STAND, 0.62 + 0.05 * Math.sin((t - d.t1) * 1.3)); a[ROBOT.neck[0]] = 0.4 * Math.sin((t - d.t1) * 1.7) * ease(between(t, d.t1, d.t1 + 0.6)) * (1 - ease(between(t, d.t2 - 0.6, d.t2))); return {base: d.lookAt, angles: s.waiting && t >= d.think ? up : a}; }  // its eyes go over the table
   if (t < d.t3) return {base: d.way2.at((t - d.t2) / d.way2.seconds), angles: up};
   if (!b || !b.reached) return {base: d.play, angles: up};
-  if (t < d.t4) return {base: d.play, angles: mix(up, b.angles[0], ease((t - d.t3) / SETTLE))};
+  const extension = (b.extension || 0) * ease((t - d.t3) / SETTLE);  // the tube goes on as it gets down
+  if (t < d.t4) return {base: d.play, extension, angles: mix(up, b.angles[0], ease((t - d.t3) / SETTLE))};
   const f = Math.min(b.angles.length - 1, (t - d.t4) * b.fps), i = Math.floor(f), j = Math.min(i + 1, b.angles.length - 1);
-  return {base: d.play, angles: mix(b.angles[i], b.angles[j], f - i)};
+  return {base: d.play, extension, angles: mix(b.angles[i], b.angles[j], f - i)};
 }
 function looseCue(s, t) { // the cue line of a shot the body can't reach
   const b = s.body; if (!b || b.reached || t < s.act.t3) return null;
@@ -245,7 +247,9 @@ function howPlayed(s, i) {
   if (i === 1) return s.plan && s.plan.push_out ? "Allowed once, right after the break: no pot looked good enough." : !s.plan && s.break ? "The rack is always the same, so it picks the break that worked best in its practice racks." : "";
   if (s.plan && s.plan.changed_mind) words.push("It changed its mind after a closer look.");
   if (turned >= 0.005) words.push(`Aim corrected by ${turned.toFixed(2)}° after looking again on the way down.`);
-  if (s.body) words.push(s.body.reached ? "Played by its own arms." : `A cue plays this one alone. The robot can't: ${s.body.reason}.`);
+  const b = s.body, tube = b && b.extension ? ` with a ${Math.round(100 * b.extension)} cm extension on the cue` : "";
+  if (b) words.push(!b.reached ? `A cue plays this one alone. The robot can't: ${b.reason}.` : !b.acted ? `Played by its own arms${tube}.`
+    : /side spin/.test(b.acted) ? `Its arms act this one out${tube}. The balls roll as if the cue were level: it can't yet allow for the curve a raised cue adds to side spin.` : `Its arms act this one out${tube}. By its own motors it can't: ${b.acted}.`);
   return words.join(" ");
 }
 const speedWord = v => v < 0.95 ? "soft" : v < 1.8 ? "medium" : v < 2.7 ? "firm" : "hard";
@@ -396,7 +400,7 @@ function goLive() {
       seen += news.events.length;
       for (const e of news.events) {
         const before = step(), s = feed(e); if (!s) continue;
-        if (steps[s.n - 1] && !steps[s.n - 1].waiting) { const p = steps[s.n - 1]; if (p.act) { here = p.act.play.slice(); here.angles = p.body && p.body.reached ? p.body.angles[p.body.angles.length - 1] : null; } }
+        if (steps[s.n - 1] && !steps[s.n - 1].waiting) { const p = steps[s.n - 1]; if (p.act) here = ended(p); }
         prepare(s);
         if (joining) continue;
         if (steps.length === 1 && !before) go(0, true); else if (s.n === cur) { fresh = true; wake(); }
@@ -409,8 +413,8 @@ function goLive() {
 
 {
   const [, game, more] = /^Mr\. 147 plays (.*?)(?:, (?:head|simple) camera)?()$/.exec(DATA.title) || [, DATA.title, ""]; $("game").textContent = game.replace(": rack ", ", rack ") + more + ", simulated"; document.title = "Mr. 147 " + game;
-  const own = steps.filter(s => s.body && s.body.reached).length, note = $("realnote");
-  note.textContent = "This is a simulation: there is no real robot yet. " + (!ROBOT ? "" : (LIVE ? "" : `The robot's own arms played ${own} of these ${steps.length} shots. `) + "Its swing is a real motor simulation. A pale cue plays the shots it can't reach yet. Walking and getting down are only drawn.");
+  const own = steps.filter(s => s.body && s.body.reached && !s.body.acted).length, note = $("realnote");
+  note.textContent = "This is a simulation: there is no real robot yet. " + (!ROBOT ? "" : (LIVE ? "" : `The robot's own motors played ${own} of these ${steps.length} shots. `) + "Most of its swings are a real motor simulation. The breaks and some side spin shots are only acted out. Walking and getting down are only drawn.");
   if (!LIVE) $("result").textContent = DATA.summary || "";
 }
 if (steps.length) go(0); else drawMap($("map"), {balls: {}});

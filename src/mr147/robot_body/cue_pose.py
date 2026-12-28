@@ -18,6 +18,8 @@ RAIL_WIDTH = 0.16  # cushion face to the outside edge of the table
 
 TIP_RADIUS = 0.0053  # a snooker tip is 9.5-11 mm across
 SHAFT_RADIUS = 0.009
+BUTT_RADIUS = 0.0125  # the thick half, from BUTT_FROM metres behind the tip
+BUTT_FROM = 0.75
 CLEARANCE = 0.003
 BRIDGE_LENGTH = 0.25  # bridge to the cue ball
 # The bridge point is the V of the hand, which the shaft rests in, so it sits on the cue's axis.
@@ -73,6 +75,10 @@ def distance_to_cushion(position: tuple[float, float], direction_deg: float, tab
     return max(0.0, min(distances))
 
 
+def _thickness(behind_tip: float) -> float:
+    return BUTT_RADIUS if behind_tip > BUTT_FROM else SHAFT_RADIUS
+
+
 def _clears_everything(shot: Shot, table_state: TableState, table: GameTable) -> bool:
     radius = table.ball_diameter / 2
     centre = ball_centre(table_state.positions[table.cue_ball], table)
@@ -82,7 +88,7 @@ def _clears_everything(shot: Shot, table_state: TableState, table: GameTable) ->
     flat = math.cos(math.radians(shot.elevation_deg))
     to_cushion = distance_to_cushion(table_state.positions[table.cue_ball], shot.direction_deg, table)
     s = max(0.0, to_cushion - radius) / flat  # metres back from the tip along the cue
-    if (tip - s * axis)[2] < table.cloth_height + RAIL_HEIGHT + SHAFT_RADIUS + CLEARANCE:
+    if (tip - s * axis)[2] < table.cloth_height + RAIL_HEIGHT + _thickness(s) + CLEARANCE:
         return False
 
     # Other balls behind the cue ball.
@@ -93,17 +99,18 @@ def _clears_everything(shot: Shot, table_state: TableState, table: GameTable) ->
         s = float(np.dot(tip - other, axis))  # how far back along the cue the ball is
         if s <= 0:
             continue
-        if np.linalg.norm(tip - s * axis - other) < radius + SHAFT_RADIUS + CLEARANCE:
+        if np.linalg.norm(tip - s * axis - other) < radius + _thickness(s) + CLEARANCE:
             return False
     return True
 
 
-def cue_pose(shot: Shot, table_state: TableState, table: GameTable) -> CuePose | None:
+def cue_pose(shot: Shot, table_state: TableState, table: GameTable,
+             max_elevation_deg: float = MAX_ELEVATION_DEG) -> CuePose | None:
     """The cue line and bridge point for `shot`. None if the cue can't get there at all."""
     if shot.side**2 + shot.height**2 >= 1:
         return None
     elevation = shot.elevation_deg
-    while elevation <= MAX_ELEVATION_DEG:
+    while elevation <= max_elevation_deg:
         raised = replace(shot, elevation_deg=elevation)
         if _clears_everything(raised, table_state, table):
             radius = table.ball_diameter / 2
