@@ -335,6 +335,11 @@ class PhysicsSimulator:
                 first_ball_hit_direction = from_pooltool_velocity(object_ball_after.state.rvw[1])
                 first_ball_path.append(self._path_entry(event, first_ball_hit))
 
+        # Stopping at MAX_EVENTS also "stops" the balls already down, which puts them back
+        # among the balls at rest (at the bottom of their pocket).
+        for ball_id in potted:
+            final_positions.pop(ball_id, None)
+
         escaped = self._escaped(final_positions)
         for ball_id in escaped:
             where = final_positions.pop(ball_id)
