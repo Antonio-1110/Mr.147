@@ -48,6 +48,7 @@ class FrameCheck:
     potted: Counter = field(default_factory=Counter)  # colours potted since last frame
     view_request: ViewRequest | None = None  # what to look at again (if rejected)
     came_back: Counter = field(default_factory=Counter)  # wrongly counted as potted before: plainly still there
+    never_there: Counter = field(default_factory=Counter)  # potted earlier: another ball had been taken for it
 
 
 @dataclass
@@ -58,6 +59,9 @@ class MemorySettings:
     # A ball we had counted as potted is seen, and the picture itself (not what memory expected) is
     # at least this sure of its number: then memory was wrong, it had only been out of sight.
     sure_it_is_back: float = 0.9
+    # A ball that hasn't moved, but is now read (at least this surely) as one we thought was gone.
+    sure_of_new_name: float = 0.6
+    not_moved: float = 0.015  # metres
     on_spot_tolerance: float = 0.015  # metres: how close a respotted colour must be
 
 
@@ -143,6 +147,11 @@ class TableMemory:
         appeared = now - before
         came_back = Counter({c: n for c, n in appeared.items() if self._plainly_there(frame, c)})
         appeared -= came_back
+        # A ball that lies where another one lay is that same ball: it had the wrong name.
+        renamed = self._renamed(frame, appeared, potted) if self.balls.many is None else {}
+        came_back += Counter(renamed.keys())
+        appeared -= Counter(renamed.keys())
+        potted -= Counter(renamed.values())
         reasons, look_closer = self._problems_with_detections(frame, came_back)
         for colour, count in appeared.items():
             reasons.append(f"{count} more {colour} than can be on the table")
@@ -170,8 +179,10 @@ class TableMemory:
         if trust_camera:
             came_back += appeared
         self.pot_records = [r for r in self.pot_records if not came_back[r.colour]]
+        never_there = Counter(renamed.values())
+        self.pot_records += [PotRecord(ball, self.shots_played) for ball in never_there]
         self._save(frame, potted, shot_number=self.shots_played)
-        return FrameCheck(accepted=True, table=self.table, potted=potted, came_back=came_back)
+        return FrameCheck(accepted=True, table=self.table, potted=potted, came_back=came_back, never_there=never_there)
 
     def refine(self, frame: DetectionFrame, max_move: float = 0.03) -> TableState:
         """Better positions from a closer look at a table that hasn't moved.
@@ -200,6 +211,19 @@ class TableMemory:
             return False  # snooker: colours come back by the rules, reds can't be told apart
         seen = [d for d in frame.detections if d.colour == name]
         return len(seen) == 1 and dict(seen[0].alternatives).get(name, 0.0) >= self.settings.sure_it_is_back
+
+    def _renamed(self, frame: DetectionFrame, appeared: Counter, vanished: Counter) -> dict[str, str]:
+        """Right name -> wrong name, for balls that lie still and are now clearly read as another ball."""
+        found = {}
+        for d in frame.detections:
+            name, score = str(d.colour), dict(d.alternatives)
+            if not appeared[name] or score.get(name, 0.0) < self.settings.sure_of_new_name:
+                continue
+            for old in vanished:
+                spot = self.table.positions.get(str(old))
+                if spot is not None and distance(spot, d.position) < self.settings.not_moved:
+                    found[name] = str(old)
+        return found
 
     def _problems_with_detections(self, frame: DetectionFrame,
                                   came_back: Iterable[Colour | str] = ()) -> tuple[list[str], list[Position]]:

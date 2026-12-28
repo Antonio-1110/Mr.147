@@ -95,6 +95,7 @@ class PoolRobot:
         # 9-ball and 10-ball: run every ball in order (only the ball on may drop; the 9 or 10 last).
         self.in_order = in_order
         self._hand_in_kitchen = False
+        self.looks_for_vanished = 2  # extra looks after the break for balls that seem to be gone
         self.memory = TableMemory(balls={"nine": NINE_BALL_BALLS, "ten": TEN_BALL_BALLS}.get(game, POOL_BALLS))
         self.game = GAMES[game][0]()
         self.balls_potted = 0
@@ -304,25 +305,28 @@ class PoolRobot:
     # ---- looking -----------------------------------------------------------------------
 
     def _put_back_in_the_game(self, check: FrameCheck) -> int:
-        """Balls we had wrongly counted as potted must be played after all. Returns how many."""
+        """Balls we had wrongly counted as potted must be played after all, and a ball that another
+        one was taken for is gone. Returns how many more there are to play than we thought."""
         balls = [number_of(str(b)) for b in check.came_back if str(b) != "white"]
         if balls:
             log.info("not potted after all: %s", ", ".join(describe(b) for b in balls))
         self.game.on_table.update(balls)
-        return len(balls)
+        gone = {number_of(str(b)) for b in check.never_there if str(b) != "white"}
+        self.game.on_table -= gone
+        return len(balls) - len(gone)
 
     def _check_what_vanished(self, frame: DetectionFrame) -> DetectionFrame:
         """After a break or a push out any ball may have dropped, so memory can't tell a potted ball
         from one that is out of sight. Before believing a ball is gone, look where it could hide."""
         hidden_places = getattr(self.vision, "hidden_places", None)
-        gone = Counter(self.memory.in_play()) - Counter(str(d.colour) for d in frame.detections)
-        if hidden_places is None or not gone:
-            return frame
-        places = hidden_places()
-        if not places:
-            return frame
-        reason = f"did the {', '.join(sorted(gone))} drop, or is it hidden?"
-        return self.vision.request_better_view(ViewRequest((reason,), places, tuple(self.memory.in_play())))
+        for _ in range(self.looks_for_vanished):
+            gone = Counter(self.memory.in_play()) - Counter(str(d.colour) for d in frame.detections)
+            places = hidden_places() if hidden_places is not None and gone else ()
+            if not places:
+                break
+            reason = f"did the {', '.join(sorted(gone))} drop, or is it hidden?"
+            frame = self.vision.request_better_view(ViewRequest((reason,), places, tuple(self.memory.in_play())))
+        return frame
 
     def _look(self, first: bool, meant_to_pot: str | None = None, pocket: Position | None = None,
               racked: bool = False) -> FrameCheck:

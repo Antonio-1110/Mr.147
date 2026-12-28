@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -95,6 +95,7 @@ class Look:
     frame: DetectionFrame
     pinned: bool  # are the positions tied to the table (pockets, or lined up with a look that was)?
     body: PinholeCamera | None = None  # where the robot's body thought the camera was
+    found_here: tuple[Detection, ...] = ()  # the balls in this picture alone (frame may be merged)
 
 
 class BallHistory:
@@ -196,12 +197,15 @@ class CameraVision:
             self.in_play = Counter(map(str, request.in_play))
         previous = self.last_look
         known = [d.position for d in previous.frame.detections] if previous else []
-        pose = choose_view(request.look_closer, known, self.spec, self.settings)
+        stood = [look.pose_fit.camera.position for look in self.looks]
+        pose = choose_view(request.look_closer, known, self.spec, self.settings, stood=stood)
         return self._sharpened(self._look_again(pose, "closer look"))
 
-    def hidden_places(self, step: float = 0.12) -> tuple[tuple[float, float], ...]:
-        """Spots on the cloth where a ball could lie without any look so far having shown it:
-        outside every picture (often the corner nearest the robot) or behind another ball."""
+    def hidden_places(self, step: float = 0.12, looks_needed: int = 2) -> tuple[tuple[float, float], ...]:
+        """Spots on the cloth where a ball could lie without the looks so far having settled it:
+        outside the pictures (often the corner nearest the robot) or behind another ball in all but
+        fewer than `looks_needed` of them. One look isn't enough: the finder can miss a ball,
+        above all a far one in the jaws of a pocket."""
         if self.last_look is None:
             return ()
         r = self.spec.ball_r
@@ -212,8 +216,13 @@ class CameraVision:
         cameras = [look.pose_fit.camera for look in self.looks if look.pinned]
         return tuple((float(p[0]), float(p[1])) for p in places
                      if all(np.linalg.norm(p - b) > 2 * r for b in balls)
-                     and not any(cam.sees(p, margin=-20) and not _line_blocked(cam.position, p, balls, r)
-                                 for cam in cameras))
+                     and sum(cam.sees(p, margin=-20) and not _line_blocked(cam.position, p, balls, r)
+                             for cam in cameras) < looks_needed)
+
+    def _times_seen(self, xy) -> int:
+        """In how many pictures since the balls stopped was a ball found here?"""
+        return sum(look.pinned and any(math.dist(xy, d.position) < self.settings.same_ball_distance
+                                       for d in look.found_here) for look in self.looks)
 
     def look_while_getting_down(self, cue_ball, direction_deg: float) -> DetectionFrame:
         """A few pictures while the head goes down behind the cue ball, to place the balls exactly.
@@ -282,7 +291,7 @@ class CameraVision:
             return previous.frame
         merged = merge_frames(previous.frame, previous.pose_fit.camera, look.frame,
                               look.pose_fit.camera, self.spec, self.settings, self.in_play, self.names_in_game,
-                              self.history)
+                              self.history, times_seen=self._times_seen)
         self.last_look = Look(look.image, look.pixel_detections, look.pose_fit, merged,
                               pinned=previous.pinned or look.pinned, body=look.body)
         return merged
@@ -301,7 +310,7 @@ class CameraVision:
         pinned = fit.landmarks_used >= self.settings.min_pockets_for_pose
         frame = self.to_frame(found, fit, name, pinned)
         self.clock += 1.0
-        look = Look(image, found, fit, frame, pinned=pinned, body=rough)
+        look = Look(image, found, fit, frame, pinned=pinned, body=rough, found_here=frame.detections)
         self.last_look = look
         return look
 
@@ -377,7 +386,8 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
                  new_cam: PinholeCamera, spec: TableSpec = SNOOKER,
                  settings: VisionSettings | None = None, in_play: Counter | None = None,
                  names_in_game: frozenset[str] | None = None,
-                 history: BallHistory | None = None) -> DetectionFrame:
+                 history: BallHistory | None = None,
+                 times_seen: Callable[[tuple[float, float]], int] | None = None) -> DetectionFrame:
     """Combine two looks at the same (still) table into one.
 
     * Seen in both: combine the two positions, trusting each look most across its
@@ -387,7 +397,8 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
     * Only in the new look: keep it.
     * Only in the old look: keep it if the new camera couldn't see that spot (out of
       the picture, or behind another ball). If the new camera had a clear view and
-      didn't see it, it was probably a mistake.
+      didn't see it, it was probably a mistake; unless two or more earlier pictures showed
+      it (times_seen): then it was this picture that missed it.
 
     Balls are matched by position only (two balls can't be closer than a ball
     width), then all balls are named again together.
@@ -422,7 +433,7 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
         p = np.array([o.x, o.y, spec.ball_r])
         in_view = new_cam.sees(p, margin=-20)
         hidden = in_view and _line_blocked(new_cam.position, p, new_balls, spec.ball_r)
-        if not in_view or hidden:
+        if not in_view or hidden or (times_seen is not None and times_seen(o.position) >= 2):
             out.append((o.x, o.y, _scores(o)))
     game = new.game or spec.game
     return DetectionFrame(tuple(name_balls(out, game, in_play, names_in_game, history)), timestamp=new.timestamp,
@@ -501,11 +512,15 @@ def _line_blocked(eye: np.ndarray, target: np.ndarray, balls: list[np.ndarray], 
 
 
 def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
-                settings: VisionSettings | None = None, fov_h: float = 65.0) -> CameraPose:
+                settings: VisionSettings | None = None, fov_h: float = 65.0, stood=()) -> CameraPose:
     """Pick where to stand to see the uncertain spots clearly.
 
     Prefers spots close to the places in question, from which no other ball
-    blocks the line of sight.
+    blocks the line of sight, and that show 3 pockets (else we can't tell where the camera
+    was, and the picture is wasted): the robot may look a little past the spot for that.
+
+    stood: camera positions already used on this table. The same picture again says little new,
+           so a spot somewhere else is preferred.
     """
     s = settings or VisionSettings()
     targets = [np.array([p[0], p[1], spec.ball_r]) for p in look_closer] or [np.array([0.0, 0.0, 0.0])]
@@ -518,13 +533,17 @@ def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
             eye = np.array([x, y, eye_h - spec.cloth_height])
             blocked = sum(_line_blocked(eye, t, balls, spec.ball_r) for t in targets)
             dist = np.mean([np.linalg.norm(eye - t) for t in targets])
-            # At least 3 pockets in the picture let us check the camera position.
-            cam = PinholeCamera.looking_at(eye, centre, fov_h, 1280, 720)
-            n_pockets = sum(cam.sees(p, margin=-40) and np.linalg.norm(p - eye) < 3.0 for p in pockets)
             # Looking along the cloth at a low angle squashes the balls together: prefer
             # standing unless crouching is clearly closer.
-            score = (10 * blocked + dist + (0.5 if eye_h < s.standing_eye_height else 0.0)
-                     + (1.0 if n_pockets < 3 else 0.0))
-            if score < best_score:
-                best, best_score = eye, score
-    return CameraPose(tuple(float(v) for v in best), tuple(float(v) for v in centre), fov_h)
+            score = 10 * blocked + dist + (0.5 if eye_h < s.standing_eye_height else 0.0)
+            score += sum(1.0 for p in stood if np.linalg.norm(eye - p) < 0.6)
+            for towards_middle in (0.0, 0.25, 0.5, 0.75):
+                look_at = (1 - towards_middle) * centre
+                cam = PinholeCamera.looking_at(eye, look_at, fov_h, 1280, 720)
+                # At least 3 pockets in the picture let us check the camera position.
+                n_pockets = sum(cam.sees(p, margin=-40) and np.linalg.norm(p - eye) < 3.0 for p in pockets)
+                missed = sum(not cam.sees(t, margin=-40) for t in targets) / len(targets)
+                total = score + (2.0 if n_pockets < 3 else 0.0) + 5 * missed + 0.2 * towards_middle
+                if total < best_score:
+                    best, best_look_at, best_score = eye, look_at, total
+    return CameraPose(tuple(float(v) for v in best), tuple(float(v) for v in best_look_at), fov_h)

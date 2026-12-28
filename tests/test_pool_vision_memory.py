@@ -260,9 +260,11 @@ def test_hidden_places_are_out_of_the_picture_or_behind_a_ball():
     frame = pool_frame(("white", 0.0, 0.0))
     look = Look(None, [], PoseFit(cam, 4, 0.5, {}), frame, pinned=True)
     vision.last_look, vision.looks = look, [look]
-    hidden = vision.hidden_places()
+    hidden = vision.hidden_places(looks_needed=1)
     assert any(x < -1.0 and y > 0.4 for x, y in hidden)  # the corner beside the robot
     assert not any(x > 0.5 and abs(y) > 0.4 for x, y in hidden)  # the far corners are in plain view
+    # One look isn't enough to call a ball gone: the finder can miss it.
+    assert any(x > 0.5 and abs(y) > 0.4 for x, y in vision.hidden_places())
 
 
 def test_after_the_break_the_robot_looks_where_a_missing_ball_could_hide():
@@ -277,16 +279,18 @@ def test_after_the_break_the_robot_looks_where_a_missing_ball_could_hide():
 
         def request_better_view(self, request):
             asked.append(request)
-            return "second look"
+            return pool_frame(*((str(d.colour), *d.position) for d in everything.detections))
 
     robot = PoolRobot.__new__(PoolRobot)
     robot.vision, robot.memory = Eyes(), TableMemory(balls=NINE_BALL_BALLS)
     everything = pool_frame(("white", -0.6, 0.0), *((str(n), -1.0 + 0.2 * n, 0.3) for n in range(1, 10)))
     robot.memory.first_look(everything)
+    robot.looks_for_vanished = 2
     assert robot._check_what_vanished(everything) is everything and not asked
     without_4 = DetectionFrame(tuple(d for d in everything.detections if d.colour != "4"), game="pool")
-    assert robot._check_what_vanished(without_4) == "second look"
-    assert asked[0].look_closer == ((-1.1, 0.5),)
+    found = robot._check_what_vanished(without_4)
+    assert {str(d.colour) for d in found.detections} >= {"4"}
+    assert len(asked) == 1 and asked[0].look_closer == ((-1.1, 0.5),)  # found: no second extra look
 
 
 def test_a_ball_wrongly_counted_as_potted_comes_back_when_the_picture_is_sure():
@@ -309,3 +313,47 @@ def test_a_ball_wrongly_counted_as_potted_comes_back_when_the_picture_is_sure():
     assert memory.number_potted("6") == 0 and "6" in memory.in_play()
     _, check = after(0.6)  # may be another ball misread: look again
     assert not check.accepted
+
+
+def test_a_ball_that_lies_still_can_be_given_its_right_name_later():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    memory = TableMemory(balls=NINE_BALL_BALLS)
+    places = {str(n): (-1.0 + 0.2 * n, 0.3) for n in range(1, 10)} | {"white": (0.0, 0.0)}
+    memory.first_look(pool_frame(*((n, *p) for n, p in places.items())), racked=True)
+    after_break = {n: p for n, p in places.items() if n != "7"}  # really the 4 went, and this "4" is the 7
+    assert memory.after_shot(pool_frame(*((n, *p) for n, p in after_break.items())), planned_pots=None).accepted
+
+    def look(score, moved=0.0):
+        rest = [d for d in pool_frame(*((n, *p) for n, p in after_break.items())).detections if d.colour not in "14"]
+        x, y = places["4"]
+        return DetectionFrame((*rest, Detection("7", x + moved, y, 0.05 * score, (("7", score),))), game="pool")
+
+    assert not memory.after_shot(look(0.4), planned_pots=["1"]).accepted  # not sure enough
+    assert not memory.after_shot(look(0.8, moved=0.1), planned_pots=["1"]).accepted  # another place
+    check = memory.after_shot(look(0.8), planned_pots=["1"])
+    assert check.accepted and check.potted == Counter({"1": 1})
+    assert check.came_back == Counter({"7": 1}) and check.never_there == Counter({"4": 1})
+    assert "7" in memory.in_play() and "4" not in memory.in_play() and memory.number_potted("4") == 1
+
+
+def test_one_picture_that_misses_a_ball_does_not_undo_two_that_showed_it():
+    cam = PinholeCamera.looking_at((-1.72, -0.25, 0.8), (0.25, 0, 0), 65, 1280, 720)
+    old, new = pool_frame(("white", 0.0, 0.0), ("8", 0.4, 0.2)), pool_frame(("white", 0.0, 0.0))
+
+    def names(times):
+        return {str(d.colour) for d in merge_frames(old, cam, new, cam, T.POOL, times_seen=lambda xy: times).detections}
+
+    assert names(1) == {"white"} and names(2) == {"white", "8"}
+
+
+def test_closer_look_shows_pockets_and_does_not_repeat_itself():
+    from mr147.vision.camera_vision import choose_view
+
+    target = (-1.2, 0.58)  # beside a corner pocket
+    pose = choose_view([target], [target], T.POOL)
+    cam = PinholeCamera.from_pose(pose, 1280, 720)
+    assert cam.sees((*target, 0.03))
+    assert sum(cam.sees((x, y, 0.0)) for x, y, _ in T.POOL.pockets) >= 3
+    again = choose_view([target], [target], T.POOL, stood=[np.array(pose.pos)])
+    assert np.linalg.norm(np.array(again.pos) - pose.pos) > 0.5
