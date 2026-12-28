@@ -13,8 +13,7 @@ Open `http://<laptop>:8147` on a device signed in to the tailnet. The demo start
 
 ## Set up
 
-The repo is expected at `~/Mr.147`, with the trained `pool.pt` and `pool-reader.pt` in `models/`
-(they are not in git).
+The repo is expected at `~/Mr.147`.
 
     uv sync --frozen --extra train && uv pip install "mujoco>=3.3"
     systemctl --user link ~/Mr.147/deploy/laptop/mr147.service ~/Mr.147/deploy/laptop/mr147-{demo,update,pulled}.service
@@ -36,5 +35,5 @@ The next visit shows it. A page left open reloads by itself. If the pull changed
 that visit waits until they are installed (`journalctl --user -u mr147-update` if it takes long).
 
 The laptop follows the branch `claude/laptop-server`: merge a version into it when it is ready to show.
-A pull does not bring trained models: copy a new `pool.pt` or `pool-reader.pt` into `models/`
-and run `systemctl --user stop mr147.service`.
+The trained `models/pool.pt` and `models/pool-reader.pt` are in git too, so a pull brings the matching models.
+Only commit versions worth showing: each one stays in the history (about 9 MB).
