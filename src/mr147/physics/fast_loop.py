@@ -2,8 +2,10 @@
 
 pooltool works out when each ball will next hit a cushion, a jaw, a pocket or another ball
 one Python call at a time, and walks its whole list of saved times after every event. Here
-that work is done in compiled code, a ball at a time, using pooltool's own formulas. What a
-collision does to the balls is still pooltool's own code.
+that work is done in compiled code, a ball at a time, using pooltool's own formulas, except
+for the moment two things meet: both loops take that from hit_times.py, because pooltool's
+own answer sometimes misses a hit. What a collision does to the balls is still pooltool's
+own code.
 
 The one thing left out is each ball's history, which only animations need
 (PhysicsSimulator.simulate_motion uses pooltool's own loop for those).
@@ -19,7 +21,8 @@ from pooltool.evolution.event_based import solve
 from pooltool.evolution.event_based.cache import _next_transition
 from pooltool.objects.ball.datatypes import BallState
 from pooltool.physics.evolve import evolve_ball_motion
-from pooltool.ptmath.roots.quartic import _solve
+
+from mr147.physics.hit_times import first_real_root
 
 
 class TableShape:
@@ -42,28 +45,6 @@ def _moves(s: int) -> bool:
 
 
 @jit(nopython=True, cache=True)
-def _first_real_root(coeffs) -> float:
-    """The smallest real root >= 0 (inf if none), judged as pooltool's get_real_positive_smallest_roots."""
-    p = np.empty(5, dtype=np.complex128)
-    for i in range(5):
-        p[i] = coeffs[i]
-    best = np.inf
-    for root in _solve(p)[0]:
-        real, imag = root.real, abs(root.imag)
-        if not real >= 0.0:
-            continue
-        if real > 1e-3:
-            is_real = imag < 1e-9
-        elif real > 0:
-            is_real = imag / real < 1e-3
-        else:
-            is_real = imag == 0
-        if is_real and real < best:
-            best = real
-    return best
-
-
-@jit(nopython=True, cache=True)
 def _next_hits(rvw, s, now, mu, m, g, R, arcs, lines, line_ends, line_sides, holes, times, which):
     """When one ball next meets a jaw (0), a cushion (1) and a pocket (2), and which one."""
     times[:] = np.inf
@@ -71,7 +52,7 @@ def _next_hits(rvw, s, now, mu, m, g, R, arcs, lines, line_ends, line_sides, hol
     if not _moves(s):
         return
     for k in range(len(arcs)):
-        t = now + _first_real_root(solve.ball_circular_cushion_collision_coeffs(
+        t = now + first_real_root(solve.ball_circular_cushion_collision_coeffs(
             rvw, s, arcs[k, 0], arcs[k, 1], arcs[k, 2], mu, m, g, R))
         if t < times[0]:
             times[0], which[0] = t, k
@@ -81,7 +62,7 @@ def _next_hits(rvw, s, now, mu, m, g, R, arcs, lines, line_ends, line_sides, hol
         if t < times[1]:
             times[1], which[1] = t, k
     for k in range(len(holes)):
-        t = now + _first_real_root(solve.ball_pocket_collision_coeffs(
+        t = now + first_real_root(solve.ball_pocket_collision_coeffs(
             rvw, s, holes[k, 0], holes[k, 1], holes[k, 2], mu, m, g, R))
         if t < times[2]:
             times[2], which[2] = t, k
@@ -101,7 +82,7 @@ def _next_meetings(i, rvws, states, now, u_s, u_r, m, g, R, meet):
         gap = rvws[a, 0] - rvws[b, 0]
         if np.sqrt(gap[0] ** 2 + gap[1] ** 2 + gap[2] ** 2) < R + R:
             continue  # already touching: pooltool ignores the pair until one of them changes
-        meet[a, b] = now + _first_real_root(solve.ball_ball_collision_coeffs(
+        meet[a, b] = now + first_real_root(solve.ball_ball_collision_coeffs(
             rvws[a], rvws[b], sa, sb, u_s if sa == const.sliding else u_r, u_s if sb == const.sliding else u_r,
             m, m, g, g, R))
 
