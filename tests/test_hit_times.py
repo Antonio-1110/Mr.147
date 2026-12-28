@@ -12,6 +12,8 @@ from mr147.physics import PhysicsSimulator
 from mr147.physics.hit_times import first_real_root, solve_quartics
 from mr147.pool.layouts import random_pool_table
 from mr147.pool.table import POOL_TABLE
+from mr147.snooker.layouts import after_break_off
+from mr147.snooker.table import SNOOKER_TABLE
 from mr147.table_memory.table_state import TableState
 
 # Real quartics from simulated shots which pooltool's own solver answers with "never".
@@ -79,3 +81,13 @@ def test_no_ball_is_ever_inside_another():
         for frame in physics.simulate_motion(table, shot, fps=200)[1]:
             for a, b in itertools.combinations(frame.values(), 2):
                 assert math.dist(a, b) > POOL_TABLE.ball_diameter - 0.0005
+
+
+def test_a_potted_ball_stays_down_when_the_simulation_is_cut_short():
+    """This break-off pots the cue ball, then two reds nudge each other until MAX_EVENTS."""
+    physics, results = PhysicsSimulator(SNOOKER_TABLE), []
+    play = physics.simulate
+    physics.simulate = lambda table, shot: results.append(play(table, shot)) or results[-1]
+    after_break_off(random.Random(407), physics)
+    assert any(r.cut_short and "white" in r.potted_ball_ids for r in results)
+    assert not any(set(r.potted_ball_ids) & set(r.final_table.positions) for r in results)
