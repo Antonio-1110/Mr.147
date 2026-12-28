@@ -31,7 +31,8 @@ import random
 import time
 from pathlib import Path
 
-from mr147.physics import PhysicsSimulator
+from mr147.physics import PhysicsSimulator, SimulatorWithHelpers
+from mr147.physics.helpers import usual_helpers
 from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import GAMES as RULES
 from mr147.pool.break_shot import BreakPlanner, BreakSettings
@@ -92,6 +93,9 @@ def main(argv: list[str] | None = None) -> None:
                         help="with arm error: pick shots whose whole landing area leaves an easy next pot, from more "
                              "speeds and side spins (default: on for 9-ball, the only game it was measured on; "
                              "never used with --perfect-hardware)")
+    parser.add_argument("--helpers", type=int,
+                        help="programs that help to simulate shots, for faster planning with the same choices "
+                             "(default: one per core but one; 0 = none, e.g. when several of these run at once)")
     parser.add_argument("--quick", action="store_true", help="smaller search: faster but weaker")
     parser.add_argument("--camera", help="simple (default), rendered (default with --live), or a YOLO finder (.pt)")
     parser.add_argument("--reader", help="close-up number reader (.pt), with --camera FILE.pt")
@@ -170,7 +174,8 @@ def main(argv: list[str] | None = None) -> None:
         corner_mm, middle_mm = (float(v) for v in args.pockets.split(","))
         game_table = with_pockets(game_table, corner_mm / 1000, middle_mm / 1000)
         name += f" ({corner_mm:g} mm corners, {middle_mm:g} mm middles)"
-    physics = PhysicsSimulator(game_table)
+    helpers = usual_helpers() if args.helpers is None else args.helpers
+    physics = SimulatorWithHelpers(game_table, helpers) if helpers > 0 else PhysicsSimulator(game_table)
     if args.table and args.table != own_table:
         name += f" on a {args.table} table"
     rack = RULES[rules][1]

@@ -183,6 +183,12 @@ class PhysicsSimulator:
         system = self._run(table, shot, keep_history=False)
         return self._read_result(system, cue_ball_start=table.positions[self.table.cue_ball])
 
+    def work_ahead(self, jobs) -> None:
+        """A hint that these (table, shot) pairs are needed next. See SimulatorWithHelpers."""
+
+    def work_ahead_running(self, function, list_of_arguments) -> None:
+        """A hint that function(simulator, *arguments) is run next for each of these."""
+
     def simulate_motion(self, table: TableState, shot: Shot, fps: float = 30.0) -> tuple[ShotResult, list[dict[str, Position]]]:
         """Like simulate(), plus where every ball is at each moment (for animations).
 
