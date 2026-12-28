@@ -83,3 +83,9 @@ def test_over_the_web(show):
     urllib.request.urlopen(urllib.request.Request(address + "/shown?rack=1&shots=3", method="POST"))
     assert show._shown == 3
     server.shutdown()
+
+
+def test_a_page_from_before_a_restart_is_told_to_reload():
+    restarted = LiveShow(racks_before=1000)
+    next(restarted.racks(7))
+    assert json.loads(restarted.news(1, 5, 1)) == {"rack": 1001, "events": [], "summary": None}

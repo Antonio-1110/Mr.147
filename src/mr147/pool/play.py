@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> None:
 
         from mr147.pool.live import LiveShow, NewRackAsked, serve
 
-        show = LiveShow()
+        show = LiveShow(racks_before=int(time.time()))
         seeds = show.racks(args.seed)
         address = f"http://127.0.0.1:{serve(show).server_address[1]}/"
         print(f"live at {address}  (Ctrl+C to stop)")

@@ -32,9 +32,11 @@ class NewRackAsked(Exception):
 class LiveShow:
     """What has happened in the rack so far, and who has seen it. Shared by the simulator and the web server."""
 
-    def __init__(self):
+    def __init__(self, racks_before: int = 0):
+        """racks_before: racks are numbered on from here. A new number after every restart makes a
+        page left open from before notice, and reload."""
         self._news = threading.Condition()
-        self.rack = 0
+        self.rack = racks_before
         self.timeline = None
         self._events: list[str] = []  # as JSON, in order
         self._shots = 0
