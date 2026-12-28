@@ -285,10 +285,11 @@ pooltool's one pair at a time (`GameTable.rack_contact`).
 the last line of the summary counts the racks that also hold up under match rules.
 
 **The 1 into the middle pocket** (9-ball): `--middle-pocket-break` racks with the 9 on the foot
-spot, as many professional events do, and cuts the 1 from the side. With today's arm error and
-every racked ball touching, the 1 goes in the middle on 72% of racks and some ball drops on 85%
-(the usual centre break: 1% and 62% on the same racks). It needs that tight a rack: with 0.1 mm
-gaps the 1 goes in on 26%, on a hand rack (0.5 mm) on 16%.
+spot, as many professional events do, and cuts the 1 from the side into the middle pocket on the
+other side. The cue ball is put down about 2 mm off, so the robot looks again and re-aims. With
+today's arm error the 1 goes in on 84-90% of racks and some ball drops on 89-92%, for gaps of
+0.01-0.03 mm between racked balls. It needs a rack like that: 69% with no gap at all, 51% at
+0.05 mm, 6% on a hand rack (0.5 mm).
 
     uv run python -m mr147.pool.play --middle-pocket-break --seed 700
 

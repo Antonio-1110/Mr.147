@@ -110,8 +110,12 @@ def main(argv: list[str] | None = None) -> None:
                              "the time on a hand rack; the default centre break about 64%%)")
     parser.add_argument("--middle-pocket-break", action="store_true",
                         help="9-ball: rack with the 9 on the foot spot and break from the side to send the 1 into the "
-                             "middle pocket (72%% of racks with every ball touching; needs such a rack, so it "
-                             "changes the default --rack-gap to 0.00003)")
+                             "middle pocket on the other side (84-90%% with 0.01-0.03 mm between racked balls; needs "
+                             "such a rack, so it changes the default --rack-gap to 0.00003). The cue ball is put down "
+                             "a little off (--place-error-mm) and the robot looks and re-aims")
+    parser.add_argument("--place-error-mm", type=float, default=None,
+                        help="how far off the cue ball is put down for the break (1 sd); the robot then re-aims. "
+                             "Default 2 with --middle-pocket-break, else 0")
     parser.add_argument("--display-break", action="store_true",
                         help="display mode: the rack is set up in the same order every time and the robot plays "
                              "the same break (break_shot.DISPLAY_BREAK) with no search, which only repeats with "
@@ -135,6 +139,9 @@ def main(argv: list[str] | None = None) -> None:
         args.rack_gap = TEMPLATE_GAP if args.middle_pocket_break else 0.0005
     logging.basicConfig(level=logging.INFO if args.racks == 1 else logging.WARNING, format="%(message)s")
 
+    place_error_mm = args.place_error_mm
+    if place_error_mm is None:
+        place_error_mm = 2.0 if args.middle_pocket_break and not args.perfect_hardware else 0.0
     todays_arm = CueArmError(direction_deg=args.aim_error_deg, speed_fraction=args.speed_error_pct / 100, tip_offset=0.01)
     usual_camera_mm = 0.5 if args.camera == "simple" or args.sharp else 2.5
     camera_mm = args.camera_error_mm if args.camera_error_mm is not None else usual_camera_mm
@@ -187,7 +194,8 @@ def main(argv: list[str] | None = None) -> None:
         rack_options = {"order": order} if order else {"nine_on_spot": True} if args.middle_pocket_break else {}
         start = rack(random.Random(seed), args.rack_gap, **rack_options)
         table = SimulatedPoolTable(
-            start, physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed
+            start, physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed,
+            break_place_error_m=place_error_mm / 1000,
         )
         planner, cue_arm, recorder = ShotPlanner(physics, settings), table, None
         vision, hand = table, table
@@ -228,7 +236,7 @@ def main(argv: list[str] | None = None) -> None:
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
                           push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by,
-                          in_order=args.in_order)
+                          in_order=args.in_order, re_aim_break=place_error_mm > 0)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))

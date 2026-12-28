@@ -19,7 +19,7 @@ import math
 import random
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from multiprocessing import Pool
 
 from mr147.interfaces.cue_arm import Shot
@@ -79,13 +79,18 @@ class Trial:
 
 
 def play_one(physics, cand: Candidate, rack_seed: int, gap: float, arm: CueArmError | None, place_error: float,
-             game_kind: str = "nine") -> Trial:
+             game_kind: str = "nine", sight_error: float | None = None) -> Trial:
+    """`sight_error` (metres, 1 sd): the robot looks at where the cue ball lies, this much off, and
+    re-aims from there. None: it strikes as planned, however the cue ball was placed."""
     rng = random.Random(rack_seed)
     new_game, make_rack = GAMES[game_kind]
     rack = nine_ball_rack(rng, gap, nine_on_spot=True) if cand.nine_on_spot else make_rack(rng, gap)
     cue = (cand.cue_x + rng.gauss(0, place_error), cand.cue_y + rng.gauss(0, place_error))
     table = rack.with_ball_at("white", cue)
     shot = cand.shot()
+    if sight_error is not None:
+        seen = (cue[0] + rng.gauss(0, sight_error), cue[1] + rng.gauss(0, sight_error))
+        shot = replace(cand, cue_x=seen[0], cue_y=seen[1]).shot()
     if arm is not None:
         shot = arm.add_to(shot, rng)
     result = physics.simulate(table, shot)
@@ -123,8 +128,8 @@ def _work(args):
         from mr147.physics import PhysicsSimulator
         from mr147.pool.table import CHINESE_TABLE, POOL_TABLE
         _physics = PhysicsSimulator(CHINESE_TABLE if args[5] == "chinese" else POOL_TABLE)
-    cand, seeds, gap, arm, place_error, game_kind = args
-    return cand, [play_one(_physics, cand, s, gap, arm, place_error, game_kind) for s in seeds]
+    cand, seeds, gap, arm, place_error, game_kind, sight_error = args
+    return cand, [play_one(_physics, cand, s, gap, arm, place_error, game_kind, sight_error) for s in seeds]
 
 
 def summarise(cand: Candidate, trials: list[Trial]) -> dict:
@@ -182,6 +187,9 @@ def main(argv=None):
     ap.add_argument("--play-arm", action="store_true",
                     help="the arm error pool.play uses (0.03 deg, 2%% speed, 0.01 tip) instead of the older 0.08 deg")
     ap.add_argument("--place-error", type=float, default=0.002, help="cue ball placement error, metres (1 sd)")
+    ap.add_argument("--sight-error", type=float, default=None,
+                    help="re-aim from where the cue ball is seen, this far off in metres (0.0003 = the head camera); "
+                         "default: no re-aiming")
     ap.add_argument("--full", action="store_true", help="the whole candidate grid (default: 4 for a quick check)")
     ap.add_argument("--only", type=str, default=None, help="JSON list of candidate dicts to test instead")
     ap.add_argument("--seed", type=int, default=0)
@@ -197,7 +205,7 @@ def main(argv=None):
     base = CueArmError(0.03, 0.02, 0.01) if a.play_arm else CueArmError()
     arm = None if a.no_arm_error else CueArmError(base.direction_deg * a.arm_scale, base.speed_fraction * a.arm_scale,
                                                   base.tip_offset * a.arm_scale)
-    jobs = [(c, seeds, a.gap, arm, a.place_error, a.game) for c in cands]
+    jobs = [(c, seeds, a.gap, arm, a.place_error, a.game, a.sight_error) for c in cands]
     t0 = time.time()
     if a.workers > 1:
         with Pool(a.workers) as pool:

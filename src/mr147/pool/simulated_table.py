@@ -28,12 +28,17 @@ class SimulatedPoolTable:
         camera_error_m: float = 0.001,
         random_seed: int = 0,
         motion_fps: float | None = None,
+        break_place_error_m: float = 0.0,
     ):
         self.true_table = starting_table
         self.physics = physics
         self.cue_arm_error = cue_arm_error
         self.camera_error_m = camera_error_m
         self.rng = random.Random(random_seed)
+        # How far off the cue ball is put down for the break (1 sd). Its own dice, so the
+        # rest of the rack's errors stay the same with and without it.
+        self.break_place_error_m = break_place_error_m
+        self._place_rng = random.Random(f"place {random_seed}")
         self.shots_played = 0
         self.last_result = None
         self.first_result = None  # the break's, so its legality can be reported afterwards
@@ -54,6 +59,8 @@ class SimulatedPoolTable:
 
     def place_ball(self, ball: str, position: Position) -> None:
         """Put a ball here by hand: the cue ball with ball in hand, or a ball that is respotted."""
+        if ball == "white" and self.shots_played == 0 and self.break_place_error_m:
+            position = tuple(v + self._place_rng.gauss(0, self.break_place_error_m) for v in position)
         self.true_table = self.true_table.with_ball_at(ball, position)
 
     def play(self, shot: Shot) -> None:

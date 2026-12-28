@@ -19,7 +19,7 @@ ball's position is part of the search.
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
@@ -104,12 +104,16 @@ TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 )
 
 # 9-ball, the professionals' cut break: 9 on the foot spot, cue ball off to one side, a cut on the
-# 1 that sends it across into the middle pocket on the other side. 2026-12-26 study, 400 racks it
-# was not chosen on, today's arm, every ball touching (0.03 mm gaps): the 1 goes in the middle on
-# 72%, some ball drops without a foul on 85% (NINE_BALL_BREAKS: 1% and 62% on the same racks).
-# Only for a tight rack: at 0.1 mm gaps the 1 goes in on 26%, on a hand rack (0.5 mm) on 16%.
+# 1 that sends it across into the middle pocket on the other side. A little backspin keeps the
+# cue ball up. 2026-12-28 study, 700 racks it was not chosen on for each gap up to 0.05, today's arm, cue ball
+# placed 2 mm off and the shot re-aimed at where it lies (BreakPlanner.aim_again):
+#   gap between balls (mm)    0    0.01  0.02  0.03  0.04  0.05  0.1  0.5
+#   1 in that middle pocket   69%  87%   90%   84%   67%   51%   24%  6%
+#   some ball drops, no foul  82%  90%   92%   89%   80%   71%   60%  47%
+# Without re-aiming the best of these is 74%. Only for a template rack. Against (0.35, 0.7, 9.0,
+# 0.05), also re-aimed, on the same racks at 0-0.05 mm: 74% against 70%, scratches 6% against 11%.
 MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.35, 0.7, 9.0, 0.05),
+    (0.45, 0.55, 7.5, -0.12),
 )
 KNOWN_BREAKS = {"middle_pocket": MIDDLE_POCKET_BREAKS, "nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
@@ -224,6 +228,18 @@ class BreakPlanner:
         dist = distance(cue_ball, head)
         direction += math.degrees(math.atan2(offset * r, dist))
         return Shot(direction, speed, height=self.settings.height if height is None else height)
+
+    def aim_again(self, plan: BreakPlan, cue_ball: Position, head_ball: Position) -> BreakPlan:
+        """The same hit on the head ball, from where the cue ball and head ball really are.
+
+        A cue ball placed 2 mm to the side and struck in the planned direction hits the head
+        ball 2 mm off, which is enough to miss the pocket.
+        """
+        meant = plan.shot.direction_deg - pot_geometry.direction_deg(plan.cue_ball, self.head_ball)
+        sideways = math.tan(math.radians(meant)) * distance(plan.cue_ball, self.head_ball)
+        direction = pot_geometry.direction_deg(cue_ball, head_ball)
+        direction += math.degrees(math.atan2(sideways, distance(cue_ball, head_ball)))
+        return replace(plan, cue_ball=cue_ball, shot=replace(plan.shot, direction_deg=direction))
 
     def _opens_pack(self, before: TableState, after: TableState) -> bool:
         unmoved = sum(
