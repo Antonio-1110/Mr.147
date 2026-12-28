@@ -388,13 +388,22 @@ def _setup_panda(width: int, height: int) -> None:
     )
 
 
+_TENS = np.rint(np.arange(256) / 10).astype(np.int32)  # looking these up is faster than dividing a picture
+_FORTIES = np.rint(np.arange(256) / 40).astype(np.int32) * 25
+
+
+def _brightest(rgb: np.ndarray) -> np.ndarray:
+    """Each pixel's strongest channel (several times faster than rgb.max(axis=2))."""
+    return np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+
+
 def _cloth_level(rgb: np.ndarray, cloth: np.ndarray | None = None) -> float | None:
     """Median brightness (strongest channel) of the cloth.
 
     cloth: which pixels are cloth (the renderer knows). Without it, guess: clearly
     blue or green pixels (only right for blue and green cloth).
     """
-    top = rgb.max(axis=2).astype(int)
+    top = _brightest(rgb)
     if cloth is None:
         r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
         cloth = (np.maximum(g, b) > 25) & (r < 0.6 * np.maximum(g, b))
@@ -408,7 +417,7 @@ def _blown_cloth(rgb: np.ndarray, cloth: np.ndarray | None = None) -> float:
     if cloth is None:
         r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
         return float(((np.maximum(g, b) >= 250) & (r < 0.75 * np.maximum(g, b))).mean())
-    return float((cloth & (rgb.max(axis=2) >= 250)).mean())
+    return float((cloth & (_brightest(rgb) >= 250)).mean())
 
 
 class Renderer:
@@ -670,9 +679,8 @@ class Renderer:
 
     def _decode_ids(self, rgb: np.ndarray) -> np.ndarray:
         """Turn the ID image into a per-pixel ball index (-1 = no ball)."""
-        r, g, b = (rgb[..., k].astype(np.int32) for k in range(3))
-        v = np.rint(r / 10).astype(np.int32) + np.rint(g / 40).astype(np.int32) * 25
-        return np.where(b > 128, v - 1, -1)
+        v = _TENS[rgb[..., 0]] + _FORTIES[rgb[..., 1]]
+        return np.where(rgb[..., 2] > 128, v - 1, -1)
 
     # ----------------------------------------------------------------- camera + render
 

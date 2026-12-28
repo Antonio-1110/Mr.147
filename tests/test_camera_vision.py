@@ -11,7 +11,7 @@ from mr147.simulated_hardware import open_table
 from mr147.snooker.balls import Colour
 from mr147.table_memory import TableMemory
 from mr147.vision import table as T
-from mr147.vision.camera_vision import CameraVision, choose_view, merge_frames
+from mr147.vision.camera_vision import is_leaning, CameraVision, choose_view, merge_frames
 from mr147.vision.locate import PinholeCamera, ball_position, refine_pose
 from mr147.vision.scene import CameraPose
 from mr147.vision.sim_camera import PerfectDetector, SimCamera
@@ -81,6 +81,19 @@ def test_better_view_merges_and_memory_accepts(table_and_vision):
     memory = TableMemory()
     check = memory.first_look(frame, trust_camera=True)
     assert check.accepted and check.table is not None
+
+
+def test_it_leans_over_the_table_only_to_see_which_ball_it_is(table_and_vision):
+    table, vision = table_and_vision
+    ball = min(vision.observe().detections, key=lambda d: math.dist(d.position, (0.0, 0.0))).position
+    vision.request_better_view(ViewRequest(("did it drop?",), (ball,)))
+    assert not is_leaning(vision.camera_pose.pos, T.SNOOKER)
+    known = len(vision.last_look.frame.detections)
+    vision.request_better_view(ViewRequest(("which one is it?",), (ball,), unclear=(ball,)))
+    assert is_leaning(vision.camera_pose.pos, T.SNOOKER)
+    assert len(vision.last_look.frame.detections) >= known  # a near picture shows few balls; the others are still there
+    vision.request_better_view(ViewRequest(("which one is it?",), (ball,), unclear=(ball,)))
+    assert not is_leaning(vision.camera_pose.pos, T.SNOOKER)  # once is enough
 
 
 def test_merge_keeps_balls_the_new_camera_cannot_see():

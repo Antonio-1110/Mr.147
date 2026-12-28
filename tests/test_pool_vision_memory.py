@@ -357,3 +357,37 @@ def test_closer_look_shows_pockets_and_does_not_repeat_itself():
     assert sum(cam.sees((x, y, 0.0)) for x, y, _ in T.POOL.pockets) >= 3
     again = choose_view([target], [target], T.POOL, stood=[np.array(pose.pos)])
     assert np.linalg.norm(np.array(again.pos) - pose.pos) > 0.5
+
+
+def test_an_unclear_ball_makes_the_robot_lean_over_the_table():
+    from dataclasses import replace
+
+    from mr147.vision.camera_vision import VisionSettings, choose_view, is_leaning
+
+    ball, others = (0.3, 0.1), [(0.9, 0.4), (-0.4, -0.3), (0.1, -0.35), (0.6, -0.1)]
+    pose = choose_view([ball], [ball, *others], T.POOL, which_ball=True)
+    upright = choose_view([ball], [ball, *others], T.POOL, replace(VisionSettings(), lean_over=False))
+    assert is_leaning(pose.pos, T.POOL) and not is_leaning(upright.pos, T.POOL)
+    big, small = (PinholeCamera.from_pose(p, 1280, 720).ball_box(*ball, T.POOL.ball_r) for p in (pose, upright))
+    assert big[2] - big[0] > 1.4 * (small[2] - small[0])  # the ball really is bigger in the picture
+
+
+def test_a_picture_from_an_unsure_spot_still_helps_to_name_the_balls():
+    from mr147.vision.camera_vision import read_again
+
+    known = DetectionFrame((Detection("3", 0.0, 0.0, 0.5, (("3", 0.5), ("7", 0.45))),
+                            Detection("5", 0.5, 0.0, 0.9, (("5", 0.9),))), game="pool")
+    # A few centimetres off, and marked down for it, but it clearly shows a 7.
+    new = DetectionFrame((Detection("7", 0.03, 0.02, 0.6, (("7", 0.6),)),), game="pool")
+    frame = read_again(known, new, T.POOL)
+    assert [str(d.colour) for d in frame.detections] == ["7", "5"]
+    assert [d.position for d in frame.detections] == [(0.0, 0.0), (0.5, 0.0)]
+
+
+def test_memory_says_which_balls_are_unclear():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    memory = TableMemory(balls=NINE_BALL_BALLS)
+    check = memory.first_look(DetectionFrame((Detection("white", -0.5, 0.0, 0.9), Detection("7", 0.2, 0.1, 0.4),
+                                              Detection("3", 0.6, 0.1, 0.2), Detection("5", 0.9, 0.1, 0.9)), game="pool"))
+    assert check.view_request.unclear == ((0.6, 0.1), (0.2, 0.1))

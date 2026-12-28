@@ -270,7 +270,7 @@ function showEyes(step) {
     const fig = document.createElement("figure"); fig.className = "eye";
     const c = document.createElement("canvas"); c.width = p.w; c.height = p.h; fig.appendChild(c);
     const cap = document.createElement("figcaption");
-    const where = {main: "First look", "other side": "Walked round to the other side", "closer look": "Took a closer look to check", "line up": "Walked up to line up the shot", "getting down": "Got down on the shot, looking on the way"}[p.why] || p.why;
+    const where = {main: "First look", "other side": "Walked round to the other side", "closer look": overTable(p) ? "Leaned over the table for a closer look" : "Took a closer look to check", "line up": "Walked up to line up the shot", "getting down": "Got down on the shot, looking on the way"}[p.why] || p.why;
     const balls = p.boxes.filter(b => b[0] !== "pocket").length, pockets = p.boxes.length - balls;
     cap.textContent = `${where}: eyes ${p.eye_height.toFixed(2)} m above the floor. Found ${balls} balls and ${pockets} pockets.`;
     fig.appendChild(cap); eyesBox.appendChild(fig);
@@ -342,7 +342,7 @@ if (!LIVE) steps.forEach(addButton);
 // ---- where the robot is, second by second (only for runs with a robot body) -----------------
 // Walking between spots is drawn, not simulated: the swing itself is the simulator's own joint angles.
 const ROBOT = DATA.robot, FPS = DATA.fps || 30;
-const LOOK = 1.3, SETTLE = 1.2, WALK = 1.3 /* m/s */, HOLD_BEFORE = 1.6, HOLD_AFTER = 1.0;
+const LOOK = 0.9, SETTLE = 0.9, STAND_UP = 0.7, LEAN = 1.5 /* down, look, up */, WALK = 1.7 /* m/s */, HOLD_BEFORE = 1.2, HOLD_AFTER = 0.7;
 const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
 const mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
 const mixAngle = (a, b, u) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * u;
@@ -366,7 +366,7 @@ function walk(from, to) { // the way round the table from one spot to another
   pts.push(to.slice(0, 2));
   const far = [0]; for (let i = 1; i < pts.length; i++) far.push(far[i-1] + Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]));
   const total = far[far.length - 1];
-  return {seconds: total < 0.02 ? 0 : 0.4 + total / WALK, at(u) {
+  return {seconds: total < 0.02 ? 0 : 0.3 + total / WALK, at(u) {
     const m = ease(u) * total; let i = 1; while (i < far.length - 1 && far[i] < m) i++;
     const p = mix(pts[i-1], pts[i], (m - far[i-1]) / Math.max(1e-9, far[i] - far[i-1]));
     const facing = Math.atan2(-p[1], -p[0]);  // it rolls sideways, keeping its eyes on the table
@@ -375,6 +375,14 @@ function walk(from, to) { // the way round the table from one spot to another
 const STAND = ROBOT && ROBOT.carry, outside = ([x, y], aim) => { const p = pathPoint(onPath([x, y])); return [...p, aim]; };
 function tilted(angles, tilt) { const a = angles.slice(); a[ROBOT.neck[1]] = tilt; return a; }
 let here = [-PX, -0.3, 0];  // where the robot ended the last shot
+const overTable = p => Math.abs(p.eye[0]) < T.length/2 + 190 && Math.abs(p.eye[1]) < T.width/2 + 190;
+function leanStops(s) { // where it bent over the table to look at a ball it wasn't sure of: base at the rail, facing in
+  if (!ROBOT.lean || !s.look) return [];
+  return s.look.pictures.filter(p => p.why === "closer look" && overTable(p)).map(p => {
+    const [x, y] = pathPoint(onPath([p.eye[0] / 1000, p.eye[1] / 1000])), side = Math.abs(y) >= PY - 0.001, IN = 0.21;
+    return side ? [x, y - Math.sign(y) * IN, y > 0 ? -Math.PI / 2 : Math.PI / 2] : [x - Math.sign(x) * IN, y, x > 0 ? Math.PI : 0];
+  });
+}
 function prepare(s) {  // when everything in this step happens
   if (ROBOT) {
     const b = s.body, cue = s.shot.frames[0][s.shot.balls.indexOf("white")], eyes = s.look && s.look.pictures[0];
@@ -383,9 +391,15 @@ function prepare(s) {  // when everything in this step happens
     let play;
     if (b && b.reached) play = [b.base[0], b.base[1], b.base[2] * Math.PI / 180];
     else { const a = b ? b.axis : [1, 0], t = b ? b.tip : [cue[0] / 1000, cue[1] / 1000]; play = outside([t[0] - 1.6 * a[0], t[1] - 1.6 * a[1]]); play[2] = Math.atan2(t[1] - play[1], t[0] - play[0]); }
-    const way1 = walk(here, lookAt), way2 = walk(lookAt, play);
-    s.act = {from: here, fromAngles: here.angles, t0: here.angles ? 0.9 : 0, way1, lookAt, way2, play};
-    const d = s.act; d.t1 = d.t0 + way1.seconds; d.t2 = d.t1 + LOOK; d.t3 = d.t2 + way2.seconds; d.t4 = d.t3 + SETTLE;
+    const way1 = walk(here, lookAt);
+    s.act = {from: here, fromAngles: here.angles, t0: here.angles ? STAND_UP : 0, way1, lookAt, play, leans: []};
+    const d = s.act; d.t1 = d.t0 + way1.seconds; d.t2 = d.t1 + LOOK;
+    let last = lookAt;
+    for (const base of leanStops(s)) {
+      const way = walk(last, base), from = d.t2, there = from + way.seconds;
+      d.leans.push({way, base, from, there}); d.t2 = there + LEAN; last = base;
+    }
+    d.way2 = walk(last, play); d.t3 = d.t2 + d.way2.seconds; d.t4 = d.t3 + SETTLE;
     s.strike = d.t4 + (b && b.reached ? b.contact : 0.95);
     if (!s.waiting) { here = play.slice(); here.angles = b && b.reached ? b.angles[b.angles.length - 1] : null; }
   }
@@ -396,6 +410,11 @@ function robotAt(s, t) {
   const d = s.act, b = s.body, up = tilted(STAND, 0.62);
   if (t < d.t0) return {base: d.from, angles: mix(d.fromAngles, up, ease(t / d.t0))};
   if (t < d.t1) return {base: d.way1.at((t - d.t0) / d.way1.seconds), angles: up};
+  for (const l of d.leans) if (t >= l.from && t < l.there + LEAN) {
+    if (t < l.there) return {base: l.way.at((t - l.from) / l.way.seconds), angles: up};
+    const u = t - l.there;
+    return {base: l.base, angles: mix(up, tilted(ROBOT.lean, 0.55), ease(Math.min(u, LEAN - u) / 0.5))};
+  }
   if (t < d.t2) return {base: d.lookAt, angles: up};
   if (t < d.t3) return {base: d.way2.at((t - d.t2) / d.way2.seconds), angles: up};
   if (!b || !b.reached) return {base: d.play, angles: up};

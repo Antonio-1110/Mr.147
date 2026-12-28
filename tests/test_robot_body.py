@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("mujoco")
 
 from mr147.interfaces.cue_arm import Shot
+from mr147.pool.table import POOL_TABLE
 from mr147.robot_body.body import RobotBody
 from mr147.robot_body.cue_arm import CannotPlayShot, RobotCueArm
 from mr147.robot_body.cue_pose import RAIL_HEIGHT, ball_centre, cue_pose, shot_from_tip
@@ -180,3 +181,28 @@ def test_the_cue_is_upright_for_walking():
     body = RobotBody(POOL_TABLE)
     body.set_angles(carrying_pose(body))
     assert body.point("cue_tip")[1][2, 0] > 0.999
+
+
+def test_the_robot_can_lean_as_far_over_the_table_as_its_eyes_expect():
+    from mr147.vision.camera_vision import VisionSettings
+
+    s, body = VisionSettings(), RobotBody(POOL_TABLE)
+    angles = np.zeros(body.model.nq)
+    angles[body.joints.index("waist_pitch_joint")] = math.radians(40)
+    body.place((0.0, 0.0, 0.0))
+    body.set_angles(angles)
+    eye, _ = body.point("camera")
+    past_the_edge = eye[0] - body.description.base_radius  # with its base against the table
+    assert past_the_edge >= s.lean_in
+    assert abs(eye[2] - POOL_TABLE.cloth_height - s.leaning_eye_height) < 0.05
+
+
+def test_it_can_bend_over_the_table_without_touching_anything():
+    from mr147.robot_body.cue_pose import RAIL_WIDTH
+    from mr147.robot_body.rack_arm import leaning_pose
+
+    body = RobotBody(POOL_TABLE)
+    angles = leaning_pose(body)
+    assert body.collision(angles) is None
+    eye, _ = body.point("camera")
+    assert eye[0] > -(POOL_TABLE.length / 2 + RAIL_WIDTH) + 0.2  # its head is over the table

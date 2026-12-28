@@ -67,6 +67,12 @@ class VisionSettings:
     standing_eye_height: float = 1.6
     crouched_eye_height: float = 1.15
     step_back: float = 0.35  # how far from the rail the robot stands when looking closer
+    # When a ball isn't clear the robot may bend over the table for a closer look: its head comes
+    # this far in past the table's outer edge, this high above the cloth. The simulated robot
+    # gets there by bending 40 degrees at the waist, standing right at the rail.
+    lean_over: bool = True
+    lean_in: float = 0.25
+    leaning_eye_height: float = 0.47
     # Each observe() looks from this many sides of the table and merges them, so a
     # ball hidden behind another from one side is still found.
     views_per_observe: int = 2
@@ -198,8 +204,18 @@ class CameraVision:
         previous = self.last_look
         known = [d.position for d in previous.frame.detections] if previous else []
         stood = [look.pose_fit.camera.position for look in self.looks]
-        pose = choose_view(request.look_closer, known, self.spec, self.settings, stood=stood)
-        return self._sharpened(self._look_again(pose, "closer look"))
+        # Which ball is it? Lean over it, one ball at a time (once each). Anything else, such as
+        # "did it drop?", needs a wide view.
+        spec, r = self.spec, self.spec.ball_r
+        leaned = [look.pose_fit.camera for look in self.looks if is_leaning(look.pose_fit.camera.position, spec)]
+        unread = [p for p in request.unclear if not any(cam.sees((*p, r), margin=-40) for cam in leaned)]
+        if unread and self.settings.lean_over:
+            pose = choose_view(unread[:1], known, spec, self.settings, stood=stood, which_ball=True)
+        else:
+            pose = choose_view(request.look_closer, known, spec, replace(self.settings, lean_over=False), stood=stood)
+        # From close by few pockets are in view, but the robot's own sense of where its head is helps.
+        few = 2 if is_leaning(pose.pos, spec) else 3
+        return self._sharpened(self._look_again(pose, "closer look", few))
 
     def hidden_places(self, step: float = 0.12, looks_needed: int = 2) -> tuple[tuple[float, float], ...]:
         """Spots on the cloth where a ball could lie without the looks so far having settled it:
@@ -273,22 +289,23 @@ class CameraVision:
     def camera_pose(self) -> CameraPose:
         return getattr(self.camera, "pose", None) or self._last_pose
 
-    def _look_again(self, pose: CameraPose, name: str) -> DetectionFrame:
+    def _look_again(self, pose: CameraPose, name: str, min_landmarks: int = 3) -> DetectionFrame:
         previous = self.last_look
         self.camera.move_to(pose)
         # The balls haven't moved since the last look, so the ones we already placed
         # help pin down where the camera is now, even if few pockets are in view.
         reference = previous.frame if previous is not None and previous.pinned else None
-        look = self._look(name, reference)
+        look = self._look(name, reference, min_landmarks)
         self.looks.append(look)
         if previous is None:
             return look.frame
         if previous.pinned and not look.pinned:
             # This picture couldn't pin down where the camera was (too few pockets or
             # known balls in view), so its positions may be centimetres off. Don't let
-            # it spoil a good look: keep the earlier one.
-            self.last_look = previous
-            return previous.frame
+            # it spoil a good look: keep the places, only learn from what it shows of each ball.
+            frame = read_again(previous.frame, look.frame, self.spec, self.in_play, self.names_in_game, self.history)
+            self.last_look = replace(previous, frame=frame)
+            return frame
         merged = merge_frames(previous.frame, previous.pose_fit.camera, look.frame,
                               look.pose_fit.camera, self.spec, self.settings, self.in_play, self.names_in_game,
                               self.history, times_seen=self._times_seen)
@@ -440,6 +457,23 @@ def merge_frames(old: DetectionFrame, old_cam: PinholeCamera, new: DetectionFram
                           camera_view="merged", game=game)
 
 
+def read_again(known: DetectionFrame, new: DetectionFrame, spec: TableSpec, in_play: Counter | None = None,
+               names_in_game: frozenset[str] | None = None, history: BallHistory | None = None) -> DetectionFrame:
+    """The known balls where they are, with the readings of a picture whose own places are a few
+    centimetres off. A ball in it counts for a known one when no other known ball is about as near."""
+    scores = [_scores(d) for d in known.detections]
+    for n in new.detections:
+        near = sorted((math.dist(n.position, d.position), i) for i, d in enumerate(known.detections))
+        if not near or near[0][0] > 2 * spec.ball_r or (len(near) > 1 and near[1][0] < 2.5 * near[0][0]):
+            continue
+        old, seen = scores[near[0][1]], _scores(n)
+        # These scores were marked down because the place wasn't sure; what the ball looks like is.
+        scale = max(1.0, sum(old.values()) / max(sum(seen.values()), 1e-6))
+        scores[near[0][1]] = {k: (old.get(k, 0.0) + scale * seen.get(k, 0.0)) / 2 for k in old.keys() | seen.keys()}
+    balls = [(d.x, d.y, sc) for d, sc in zip(known.detections, scores)]
+    return replace(known, detections=tuple(name_balls(balls, new.game or spec.game, in_play, names_in_game, history)))
+
+
 def _only(scores: dict, possible) -> dict:
     """The scores of the possible names, scaled up to share out what the impossible ones had."""
     kept = {n: v for n, v in scores.items() if n in possible}
@@ -511,39 +545,86 @@ def _line_blocked(eye: np.ndarray, target: np.ndarray, balls: list[np.ndarray], 
     return False
 
 
-def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
-                settings: VisionSettings | None = None, fov_h: float = 65.0, stood=()) -> CameraPose:
-    """Pick where to stand to see the uncertain spots clearly.
+def leaning_views(spec: TableSpec, settings: VisionSettings) -> list[tuple[float, float, float]]:
+    """Where the head can be when the robot stands at the rail and bends over the table."""
+    if not settings.lean_over:
+        return []
+    inwards = settings.step_back + settings.lean_in
+    hl, hw = spec.length / 2 + spec.cushion_w + spec.rail_w, spec.width / 2 + spec.cushion_w + spec.rail_w
+    views = []
+    for x, y in candidate_views(spec, settings):
+        if abs(x) <= hl - settings.lean_in and abs(y) > hw:  # beside a long rail
+            views.append((x, y - math.copysign(inwards, y), settings.leaning_eye_height))
+        elif abs(y) <= hw - settings.lean_in and abs(x) > hl:
+            views.append((x - math.copysign(inwards, x), y, settings.leaning_eye_height))
+    return views
 
-    Prefers spots close to the places in question, from which no other ball
-    blocks the line of sight, and that show 3 pockets (else we can't tell where the camera
-    was, and the picture is wasted): the robot may look a little past the spot for that.
+
+def _balls_in_the_way(eye: np.ndarray, targets: np.ndarray, balls: np.ndarray, r: float) -> int:
+    """How many of the targets are behind a ball (_line_blocked for all of them at once)."""
+    if not len(balls) or not len(targets):
+        return 0
+    d = targets - eye
+    length = np.linalg.norm(d, axis=1, keepdims=True)
+    d = d / length
+    along = (balls - eye) @ d.T  # balls x targets: how far along the line of sight the ball comes nearest
+    off = np.linalg.norm(eye + along[..., None] * d - balls[:, None], axis=2)
+    itself = np.linalg.norm(balls[:, None] - targets, axis=2) < 1e-3
+    return int(((along > 0) & (along < length[:, 0] - r) & (off < 1.05 * r) & ~itself).any(axis=0).sum())
+
+
+def is_leaning(eye, spec: TableSpec) -> bool:
+    """Is the head over the table (its rails included)?"""
+    edge = spec.cushion_w + spec.rail_w
+    return abs(eye[0]) < spec.length / 2 + edge and abs(eye[1]) < spec.width / 2 + edge
+
+
+def choose_view(look_closer, known_balls, spec: TableSpec = SNOOKER,
+                settings: VisionSettings | None = None, fov_h: float = 65.0, stood=(),
+                which_ball: bool = False) -> CameraPose:
+    """Pick where to put the head to see the uncertain spots clearly.
+
+    Prefers being close to the places in question, with no other ball blocking the line of
+    sight, and pictures that show 3 things whose place is known (pockets, or balls that aren't
+    in question): else we can't tell where the camera was. For that the robot may look a
+    little past the spot. Standing, crouching beside the table, or leaning over it (the
+    closest, and it looks down on the balls instead of along the cloth).
 
     stood: camera positions already used on this table. The same picture again says little new,
            so a spot somewhere else is preferred.
+    which_ball: the question is only which ball lies there. Being close then matters more than
+           knowing exactly where the camera was: the ball's place is known already.
     """
     s = settings or VisionSettings()
-    targets = [np.array([p[0], p[1], spec.ball_r]) for p in look_closer] or [np.array([0.0, 0.0, 0.0])]
-    centre = np.mean(targets, axis=0)
-    balls = [np.array([p[0], p[1], spec.ball_r]) for p in known_balls]
-    pockets = [np.array([px, py, 0.0]) for px, py, _ in spec.pockets]
+    r = spec.ball_r
+    targets = np.array([[p[0], p[1], r] for p in look_closer] or [[0.0, 0.0, 0.0]], float)
+    centre = targets.mean(axis=0)
+    balls = np.array([[p[0], p[1], r] for p in known_balls], float).reshape(-1, 3)
+    in_question = np.linalg.norm(balls[:, None] - targets, axis=2).min(axis=1) < 2 * r
+    landmarks = np.vstack([np.array([[px, py, 0.0] for px, py, _ in spec.pockets]), balls[~in_question]])
+    points = np.vstack([landmarks, targets])
+    beside = [(x, y, h - spec.cloth_height) for x, y in candidate_views(spec, s)
+              for h in (s.standing_eye_height, s.crouched_eye_height)]
     best, best_score = None, math.inf
-    for x, y in candidate_views(spec, s):
-        for eye_h in (s.standing_eye_height, s.crouched_eye_height):
-            eye = np.array([x, y, eye_h - spec.cloth_height])
-            blocked = sum(_line_blocked(eye, t, balls, spec.ball_r) for t in targets)
-            dist = np.mean([np.linalg.norm(eye - t) for t in targets])
-            # Looking along the cloth at a low angle squashes the balls together: prefer
-            # standing unless crouching is clearly closer.
-            score = 10 * blocked + dist + (0.5 if eye_h < s.standing_eye_height else 0.0)
-            score += sum(1.0 for p in stood if np.linalg.norm(eye - p) < 0.6)
-            for towards_middle in (0.0, 0.25, 0.5, 0.75):
-                look_at = (1 - towards_middle) * centre
-                cam = PinholeCamera.looking_at(eye, look_at, fov_h, 1280, 720)
-                # At least 3 pockets in the picture let us check the camera position.
-                n_pockets = sum(cam.sees(p, margin=-40) and np.linalg.norm(p - eye) < 3.0 for p in pockets)
-                missed = sum(not cam.sees(t, margin=-40) for t in targets) / len(targets)
-                total = score + (2.0 if n_pockets < 3 else 0.0) + 5 * missed + 0.2 * towards_middle
-                if total < best_score:
-                    best, best_look_at, best_score = eye, look_at, total
+    for x, y, z in beside + leaning_views(spec, s):
+        eye = np.array([x, y, z])
+        score = 10 * _balls_in_the_way(eye, targets, balls, r) + float(np.mean(np.linalg.norm(targets - eye, axis=1)))
+        if is_leaning(eye, spec):
+            score += 0.2  # bending over takes a moment
+        elif z < s.standing_eye_height - spec.cloth_height:
+            score += 0.5  # looking along the cloth at a low angle squashes the balls together
+        score += sum(1.0 for p in stood if np.linalg.norm(eye - p) < 0.6)
+        if score >= best_score:
+            continue
+        near = np.linalg.norm(landmarks - eye, axis=1) < 3.0
+        for towards_middle in (0.0, 0.25, 0.5, 0.75):
+            look_at = (1 - towards_middle) * centre
+            cam = PinholeCamera.looking_at(eye, look_at, fov_h, 1280, 720)
+            px = cam.project(points)
+            seen = (np.isfinite(px) & (px >= 40) & (px <= (cam.width - 40, cam.height - 40))).all(axis=1)
+            known = int((seen[:len(landmarks)] & near).sum())
+            missed = 1 - float(seen[len(landmarks):].mean())
+            total = score + (0.2 * max(0, 3 - known) if which_ball else 2.0 if known < 3 else 0.0) + 5 * missed + 0.2 * towards_middle
+            if total < best_score:
+                best, best_look_at, best_score = eye, look_at, total
     return CameraPose(tuple(float(v) for v in best), tuple(float(v) for v in best_look_at), fov_h)

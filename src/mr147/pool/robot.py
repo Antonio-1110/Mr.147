@@ -260,7 +260,7 @@ class PoolRobot:
         balls = ["white", plan.target] + ([plan.combination_onto] if plan.combination_onto else [])
         spots = tuple(table.positions[b] for b in balls if b in table.positions)
         frame = self.vision.request_better_view(
-            ViewRequest(("lining up the shot",), spots, tuple(self.memory.in_play() or ()))
+            ViewRequest(("lining up the shot",), spots, in_play=tuple(self.memory.in_play() or ()))
         )
         refined = self.memory.refine(frame)
         return self.planner.plan_for(refined, goal)
@@ -325,7 +325,7 @@ class PoolRobot:
             if not places:
                 break
             reason = f"did the {', '.join(sorted(gone))} drop, or is it hidden?"
-            frame = self.vision.request_better_view(ViewRequest((reason,), places, tuple(self.memory.in_play())))
+            frame = self.vision.request_better_view(ViewRequest((reason,), places, in_play=tuple(self.memory.in_play())))
         return frame
 
     def _look(self, first: bool, meant_to_pot: str | None = None, pocket: Position | None = None,
@@ -342,7 +342,7 @@ class PoolRobot:
         if meant_to_pot is not None and pocket is not None and meant_to_pot not in {str(d.colour) for d in frame.detections}:
             # Like a player: walk over and check it really dropped (a ball hanging in the
             # jaws can hide behind the rail from further away).
-            request = ViewRequest((f"did the {meant_to_pot} drop?",), (pocket,), tuple(self.memory.in_play() or ()))
+            request = ViewRequest((f"did the {meant_to_pot} drop?",), (pocket,), in_play=tuple(self.memory.in_play() or ()))
             frame = self.vision.request_better_view(request)
         elif not first and meant_to_pot is None:
             frame = self._check_what_vanished(frame)

@@ -115,7 +115,7 @@ class TableMemory:
             return FrameCheck(accepted=True, table=self.table)
         reasons, look_closer = self._problems_with_detections(frame)
         if reasons and not trust_camera:
-            return _reject(reasons, look_closer)
+            return _reject(reasons, look_closer, self._unclear(frame))
 
         already_gone = self.balls.full_set - _count_colours(frame)
 
@@ -173,7 +173,7 @@ class TableMemory:
                 look_closer += [self.table.positions[i] for i in self.table.ball_ids(colour)]
 
         if reasons and not trust_camera:
-            return _reject(reasons, look_closer, self.in_play())
+            return _reject(reasons, look_closer, self._unclear(frame, came_back), self.in_play())
 
         self.shots_played += 1
         if trust_camera:
@@ -272,6 +272,11 @@ class TableMemory:
                 )
         return reasons, look_closer
 
+    def _unclear(self, frame: DetectionFrame, came_back: Iterable[Colour | str] = ()) -> list[Position]:
+        """Where the balls lie whose name isn't sure, least sure first."""
+        unsure = [d for d in frame.detections if d.confidence < self.settings.min_confidence and d.colour not in came_back]
+        return [d.position for d in sorted(unsure, key=lambda d: d.confidence)]
+
     def _is_on_its_spot(self, frame: DetectionFrame, colour: Colour | str) -> bool:
         """Is the colour back on a spot? Its own, or (snooker: when its own spot was taken)
         another colour's."""
@@ -301,8 +306,10 @@ class TableMemory:
             self.pot_records += [PotRecord(colour, shot_number)] * count
 
 
-def _reject(reasons: list[str], look_closer: list[Position], in_play: list[str] | None = None) -> FrameCheck:
-    request = ViewRequest(tuple(reasons), tuple(look_closer), tuple(in_play) if in_play is not None else None)
+def _reject(reasons: list[str], look_closer: list[Position], unclear: list[Position],
+            in_play: list[str] | None = None) -> FrameCheck:
+    request = ViewRequest(tuple(reasons), tuple(look_closer), tuple(unclear),
+                          tuple(in_play) if in_play is not None else None)
     return FrameCheck(accepted=False, view_request=request)
 
 

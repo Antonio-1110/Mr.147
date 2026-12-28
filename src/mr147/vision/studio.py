@@ -107,6 +107,14 @@ def contact_sheet(out: Path, n: int = 64, seed: int = 0) -> Path | None:
     return path
 
 
+def leaning_camera(rng: np.random.Generator, x: float, y: float, fov_h: float) -> CameraPose:
+    """The robot bending over the table for a closer look at the ball at (x, y): near, and from well above."""
+    away, up, turn = rng.uniform(0.45, 1.2), math.radians(rng.uniform(20, 80)), rng.uniform(0, 2 * math.pi)
+    flat = away * math.cos(up)
+    return CameraPose((x + flat * math.cos(turn), y + flat * math.sin(turn), away * math.sin(up)), (x, y, 0.0),
+                      fov_h, float(rng.normal(0, 3)))
+
+
 def _ball_number(name: str) -> int:
     return 0 if name == "cue" else int(name)
 
@@ -159,6 +167,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--size", type=int, default=64, help="close-up size the reader learns on (pixels)")
     ap.add_argument("--unsure-below", type=float, default=0.10,
                     help="a stripe ball is 'unsure' when less than this share of what you see is stripe")
+    ap.add_argument("--near", type=float, default=0.0,
+                    help="share of close-ups taken from close by, as when the robot leans over the table: big balls "
+                         "seen from above (use --size 128 --render-size 416 with it, or the detail is lost)")
     ap.add_argument("--blank", action="store_true", help="paint the cloth round the ball grey")
     ap.add_argument("--render-size", type=int, default=STUDIO_PX, help="size of each render before cutting (pixels)")
     ap.add_argument("--keep-shadows", action="store_true",
@@ -212,6 +223,9 @@ def main(argv: list[str] | None = None) -> None:
             for _ in range(shots):
                 node.setHpr(*rng.uniform(0, 360, 3))  # a fresh resting angle for each shot
                 pose = random_camera(rng, spec)
+                near = a.near > 0 and rng.random() < a.near
+                if near:
+                    pose = leaning_camera(rng, b.x, b.y, pose.fov_h)
                 cam = np.array(pose.pos)
                 dist = float(np.linalg.norm(cam - centre))
                 half = math.tan(math.asin(R / dist)) * FRAME  # tan of half the view, so the ball is 1/FRAME wide
@@ -236,7 +250,7 @@ def main(argv: list[str] | None = None) -> None:
                 # Shrink to the ball's real size in the robot's pictures, add camera effects there.
                 x0, y0 = outline.min(0)
                 x1, y1 = outline.max(0)
-                ball_px = float(np.clip(rng.lognormal(math.log(44), 0.35), 18, 110))
+                ball_px = rng.uniform(60, 180) if near else float(np.clip(rng.lognormal(math.log(44), 0.35), 18, 110))
                 f = ball_px / max(x1 - x0, y1 - y0)
                 small = cv2.resize(rgb, None, fx=f, fy=f, interpolation=cv2.INTER_AREA if f < 1 else cv2.INTER_LINEAR)
                 small = camera_effects(small, rng)
