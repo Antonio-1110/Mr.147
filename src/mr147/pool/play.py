@@ -254,7 +254,10 @@ def main(argv: list[str] | None = None) -> None:
             break_settings = BreakSettings(style=f"{rules}_ball", rack_gap=args.rack_gap)
         else:
             break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
-        robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
+        break_planner = BreakPlanner(physics, rules, break_settings, cue_arm=arm)
+        if timeline is not None:
+            break_planner = timeline.watch_break_planner(break_planner)
+        robot = PoolRobot(vision, cue_arm, hand, planner, rules, break_planner,
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
                           push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by,
                           in_order=args.in_order)

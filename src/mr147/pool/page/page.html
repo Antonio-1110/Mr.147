@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mr. 147 Pool Run</title>
+<meta name="theme-color" content="#2b0d18">
+<meta name="claude:search" content="A simulated robot clears a rack of pool. For every shot: the robot in 3D, its own map of the table, the shots it considered with their odds, and how close the real shot came to the plan. Has a monitor view and a phone view.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans:wght@400;500;600;700;800&display=swap">
+<style>
+__CSS__
+</style></head>
+<body data-phase="look">
+
+<header>
+  <h1>Mr. 147</h1>
+  <p id="game"></p>
+  <p id="result" role="status"></p>
+  <button id="newrack" hidden>New rack</button>
+</header>
+
+<main>
+  <section class="stage" aria-label="The table">
+    <canvas id="room" aria-label="The robot and the table in 3D. Drag to look around, scroll or pinch to zoom."></canvas>
+    <canvas id="flat" hidden aria-label="The table from above"></canvas>
+    <div class="views" id="views" role="group" aria-label="Camera">
+      <button data-view="follow" aria-pressed="true">Follow</button>
+      <button data-view="cue" aria-pressed="false">Behind the cue</button>
+      <button data-view="eyes" aria-pressed="false">Robot&rsquo;s eyes</button>
+      <button data-view="above" aria-pressed="false">From above</button>
+    </div>
+    <p class="key"><span class="thinks">White: what it thinks</span> <span class="really">Yellow: what happened</span></p>
+    <p class="thinking" id="thinking" role="status" hidden>Looking at the table and choosing a shot</p>
+  </section>
+
+  <nav class="phases" id="phases" aria-label="Parts of this shot"></nav>
+
+  <section class="headline" aria-label="This shot">
+    <h2 id="caption"></h2>
+    <p id="how"></p>
+  </section>
+
+  <section class="panel options" data-on="choose" aria-label="Shots it considered">
+    <h3>Shots it considered</h3>
+    <p class="about" id="ways"></p>
+    <div id="options"></div>
+    <p class="why" id="why"></p>
+  </section>
+
+  <section class="panel map" data-on="look shoot" aria-label="The robot&rsquo;s map">
+    <h3>The robot&rsquo;s map</h3>
+    <canvas id="map"></canvas>
+    <p class="about" id="mapnote"></p>
+  </section>
+
+  <section class="panel eyes" data-on="look aim" aria-label="Through the robot&rsquo;s eyes">
+    <h3>What its camera saw</h3>
+    <div class="looks" id="looks" role="group" aria-label="Pictures"></div>
+    <canvas id="photo"></canvas>
+    <p class="about" id="photonote"></p>
+  </section>
+
+  <section class="panel outcome" data-on="result" aria-label="How it went">
+    <h3 id="outcomehead">How it went</h3>
+    <p class="verdict" id="verdict"></p>
+    <canvas id="landing"></canvas>
+    <dl id="facts"></dl>
+  </section>
+
+  <section class="desk" aria-label="Play">
+    <ol class="shots" id="shots" aria-label="Every shot"></ol>
+    <div class="buttons">
+      <button id="prev" aria-label="Previous shot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4 7 10l8 6zM5 4v12"/></svg></button>
+      <button id="play" class="primary"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-play" d="M6 3.5v13l10.5-6.5z"/><path class="i-pause" d="M6.5 4v12M13.5 4v12"/></svg><span>Play</span></button>
+      <button id="next" aria-label="Next shot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 4 8 6-8 6zM15 4v12"/></svg></button>
+      <button id="speed" aria-label="Speed: 1 times">1&times;</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p id="realnote"></p>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+__VIEW3D__
+</script>
+<script>
+const DATA = __DATA__;
+const MODERN = {1:"#f2c318",2:"#1f4fb5",3:"#d5281f",4:"#ee6fa6",5:"#6b3aa3",6:"#1d8a47",7:"#a8521e",8:"#151515"};
+const TRAD = {1:"#f2c318",2:"#1f4fb5",3:"#d5281f",4:"#5b2a86",5:"#ee7a1a",6:"#1d8a47",7:"#7a1e1e",8:"#151515"};
+const COLOURS = DATA.ball_set === "modern" ? MODERN : TRAD;
+__MAP__
+__PAGE__
+</script>
+</body></html>

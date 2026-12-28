@@ -35,9 +35,12 @@ class LookRecord:
 
     image: np.ndarray  # RGB
     boxes: list  # (name, (x1, y1, x2, y2), confidence)
-    eye: tuple[float, float, float]  # where the camera really was (table coordinates)
+    eye: tuple[float, float, float]  # where the robot worked out its camera was (table coordinates)
     pockets_used: int
     why: str  # "main", "other side", "closer look", "getting down"
+    facing_deg: float = 0.0  # which way the robot worked out it was looking, seen from above
+    view_deg: float = 65.0  # how wide the picture is
+    true_eye: tuple[float, float, float] | None = None  # where the camera really was, if known
 
 
 @dataclass
@@ -110,7 +113,9 @@ class WalkingEyes:
             looks = [(look, "main" if i == 0 else "other side") for i, look in enumerate(self.vision.looks)]
         else:  # a closer look at something memory wasn't sure about
             looks = [(self.vision.looks[-1], why)]
-        self.log.turns[-1].extend(self._record_look(look, why) for look, why in looks)
+        records = [self._record_look(look, why) for look, why in looks]
+        records[-1].true_eye = tuple(float(v) for v in self.camera.pose.pos)  # the camera still stands there
+        self.log.turns[-1].extend(records)
         self._standing = tuple(self.camera.pose.pos[:2])
         frame = self.vision.last_look.frame
         self.log.frames.append(frame)
@@ -128,8 +133,12 @@ class WalkingEyes:
             image = cv2.resize(image, (self.picture_width, round(image.shape[0] * scale)), interpolation=cv2.INTER_AREA)
         boxes = [(d.name, tuple(float(v) * scale for v in d.box), float(d.confidence)) for d in look.pixel_detections]
         eye = tuple(float(v) for v in look.pose_fit.camera.position)
+        camera = look.pose_fit.camera
+        ahead = camera.R[2]  # the direction the camera looks in
         return LookRecord(image if self.keep_pictures else np.zeros((1, 1, 3), np.uint8), boxes, eye,
-                          int(look.pose_fit.landmarks_used), why)
+                          int(look.pose_fit.landmarks_used), why,
+                          facing_deg=float(np.degrees(np.arctan2(ahead[1], ahead[0]))),
+                          view_deg=float(np.degrees(2 * np.arctan(camera.width / 2 / camera.fx))))
 
 
 @lru_cache(maxsize=8)

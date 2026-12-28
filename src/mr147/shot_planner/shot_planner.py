@@ -221,6 +221,9 @@ class PlannedShot:
     # Say, draw and check these, not the pocket that was tried for.
     drops_in: int | None = None  # index into PhysicsSimulator.pockets
     potted_ball_path: tuple[Position, ...] = ()  # the potted ball's way there: start, each bounce, pocket
+    # The stress test, replay by replay: where the cue ball stopped, and whether the shot did its job.
+    # (Replays where the cue ball went down have no entry.) For showing people what the odds are made of.
+    landings: tuple[tuple[Position, bool], ...] = ()
 
     @property
     def off_a_cushion(self) -> bool:
@@ -977,13 +980,17 @@ class ShotPlanner:
         next_ease_when_in: list[float] = []
         openness_when_in: list[float] = []
         continues = 0
+        landings: list[tuple[Position, bool]] = []
         for _ in range(replays):
             table_as_seen = s.uncertainty.add_camera_error(table, rng)
             shot_as_played = s.uncertainty.cue_arm.add_to(candidate.shot, rng)
             result = self.physics.simulate(table_as_seen, shot_as_played)
-            if not goal.is_success(result, candidate.pot.pocket):
-                continue
-            if not goal.as_called(result, candidate.pot.potted_ball, candidate.pot.pocket):
+            did_its_job = (goal.is_success(result, candidate.pot.pocket)
+                           and goal.as_called(result, candidate.pot.potted_ball, candidate.pot.pocket))
+            stop = result.final_table.positions.get(self.physics.table.cue_ball)
+            if stop is not None:
+                landings.append((stop, did_its_job))
+            if not did_its_job:
                 continue
             went_in += 1
             table_after = goal.respot(result.final_table, result)
@@ -1025,6 +1032,7 @@ class ShotPlanner:
             cushion_point=candidate.pot.cushion_point,
             drops_in=self._drops_in(candidate),
             potted_ball_path=self._potted_ball_path(table, candidate),
+            landings=tuple(landings),
         )
 
     def _drops_in(self, candidate: _Candidate) -> int:
