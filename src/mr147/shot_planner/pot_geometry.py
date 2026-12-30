@@ -12,7 +12,9 @@ That spot is the "ghost ball", and the cue ball is aimed at it.
 
 Bank and kick shots use the mirror method for a first guess: to bounce a ball
 off a cushion into a pocket, aim at the pocket's mirror image behind the
-cushion. Real cushions don't bounce like a mirror (speed, spin and the cushion
+cushion. Off two or three cushions, mirror the pocket in the last cushion, that
+image in the one before, and so on back to the first (mirror_route). These are a
+backup: the planner only tries them when there is no direct pot. Real cushions don't bounce like a mirror (speed, spin and the cushion
 itself change the angle), so the planner then corrects the aim in the simulator.
 """
 
@@ -53,6 +55,9 @@ class PotOption:
     # "kick" (cue ball off a cushion onto the object ball).
     kind: str = "pot"
     cushion_point: Position | None = None  # bank/kick: where the ball should meet the cushion (mirror guess)
+    # Banks and kicks off two or three cushions: every cushion point in order (the first
+    # is `cushion_point`). Empty for one cushion.
+    cushion_points: tuple[Position, ...] = ()
     # Direct pots planned with pocket windows: how many degrees either side of the
     # aim line the object ball may go and still drop (pocket_window.py).
     window_half_width_deg: float | None = None
@@ -306,6 +311,40 @@ def mirror(point: Position, cushion: tuple[int, float]) -> Position:
     return (p[0], p[1])
 
 
+def mirror_route(start: Position, end: Position, cushions: Iterable[tuple[int, float]], game: GameTable = SNOOKER_TABLE
+                 ) -> tuple[Position, ...] | None:
+    """Where a ball sent from `start` must meet each cushion, in order, to arrive at `end`.
+
+    The mirror method: reflect `end` in the cushions from the last back to the first,
+    then follow the straight line to each image in turn. None if the line misses a
+    cushion (it would meet another cushion or a corner first).
+    """
+    cushions = tuple(cushions)
+    images = [end]
+    for cushion in reversed(cushions):
+        images.append(mirror(images[-1], cushion))
+    images = images[::-1]  # images[k] is where to aim from the k-th point; images[-1] is `end` itself
+
+    half = (game.length / 2 - game.ball_radius, game.width / 2 - game.ball_radius)
+    points = []
+    here = start
+    for k, (axis, value) in enumerate(cushions):
+        aim_at = images[k]
+        span = aim_at[axis] - here[axis]
+        if abs(span) < 1e-9:
+            return None
+        t = (value - here[axis]) / span
+        if not 0.0 < t < 1.0:
+            return None
+        point = (here[0] + t * (aim_at[0] - here[0]), here[1] + t * (aim_at[1] - here[1]))
+        other = 1 - axis
+        if abs(point[other]) >= half[other]:  # past the end of this cushion: meets the next one first
+            return None
+        points.append(point)
+        here = point
+    return tuple(points)
+
+
 def _cushion_crossing(start: Position, end: Position, cushion: tuple[int, float]) -> Position | None:
     """Where the straight line from start to end crosses the cushion's line, if it does in between."""
     axis, value = cushion
@@ -410,6 +449,131 @@ def kick_option(
     return PotOption(target, pocket_index, direction_deg(cue_ball, point), cut, ease, kind="kick", cushion_point=point)
 
 
+# Two and three cushions: a backup for when there is no direct pot. Each extra cushion
+# adds its own rebound error, so it multiplies the ease by this.
+EXTRA_CUSHION_FACTOR = 0.6
+MAX_ROUTE_INCIDENCE_DEG = 70.0  # off any cushion of a multi-cushion route
+
+
+def _route_is_playable(start: Position, points: tuple[Position, ...], cushions, pockets: list[Position]) -> float | None:
+    """Every bounce clear of pocket mouths and not too glancing. Returns the product of
+    cos(incidence) ** 0.5 over the bounces (a rough 'how predictable'), or None."""
+    quality = 1.0
+    for before, point, cushion in zip((start, *points), points, cushions):
+        if not _cushion_point_is_playable(point, cushion, pockets):
+            return None
+        incidence = _incidence_deg(before, point, cushion)
+        if incidence > MAX_ROUTE_INCIDENCE_DEG:
+            return None
+        quality *= math.cos(math.radians(incidence)) ** 0.5
+    return quality
+
+
+def multi_bank_option(
+    table: TableState, target: str, pocket_index: int, pocket: Position, cushions: tuple[tuple[int, float], ...],
+    game: GameTable = SNOOKER_TABLE, pockets: list[Position] | None = None,
+) -> PotOption | None:
+    """Bank `target` off these cushions, in order, into this pocket (two or three cushions)."""
+    cushions = tuple(cushions)
+    if len(cushions) < 2 or any(a == b for a, b in zip(cushions, cushions[1:])):
+        return None
+    if _distance_to_line(pocket, cushions[-1]) < _POCKET_ON_CUSHION:
+        return None  # the last cushion runs into this pocket: the ball can't come off it into the pocket
+    pockets = pockets or [pocket]
+    cue_ball, object_ball = table.positions[game.cue_ball], table.positions[target]
+    d = game.ball_diameter
+    mouth = pocket_mouth(pocket, game)
+    points = mirror_route(object_ball, mouth, cushions, game)
+    if points is None:
+        return None
+    quality = _route_is_playable(object_ball, points, cushions, pockets)
+    if quality is None or not _can_enter_pocket(points[-1], pocket, game):
+        return None
+
+    ghost = ghost_ball_position(object_ball, points[0], d)
+    aim = direction_deg(cue_ball, ghost)
+    cut = abs(angle_between_deg(aim, direction_deg(object_ball, points[0])))
+    if cut > MAX_CUT_ANGLE_DEG - 20:
+        return None
+    obstacles = table.positions_except(game.cue_ball, target)
+    legs = list(zip((object_ball, *points), (*points, mouth)))
+    if not path_is_clear(cue_ball, ghost, obstacles, d):
+        return None
+    if not all(path_is_clear(a, b, obstacles, d) for a, b in legs):
+        return None
+
+    travel = sum(distance(a, b) for a, b in legs)
+    ease = (
+        BANK_PENALTY * EXTRA_CUSHION_FACTOR ** (len(cushions) - 1)
+        * math.cos(math.radians(cut)) ** 1.5 * quality
+        / (1.0 + 0.5 * distance(cue_ball, ghost) + 1.0 * travel)
+    )
+    if _cue_ball_near_cushion(cue_ball, game):
+        ease *= 0.6
+    return PotOption(target, pocket_index, aim, cut, ease, target_heads_to=points[0], kind="bank",
+                     cushion_point=points[0], cushion_points=points)
+
+
+def multi_kick_option(
+    table: TableState, target: str, pocket_index: int, pocket: Position, cushions: tuple[tuple[int, float], ...],
+    game: GameTable = SNOOKER_TABLE, pockets: list[Position] | None = None,
+) -> PotOption | None:
+    """Send the cue ball off these cushions, in order, onto `target`, potting it in this pocket."""
+    cushions = tuple(cushions)
+    if len(cushions) < 2 or any(a == b for a, b in zip(cushions, cushions[1:])):
+        return None
+    pockets = pockets or [pocket]
+    cue_ball, object_ball = table.positions[game.cue_ball], table.positions[target]
+    d = game.ball_diameter
+    if not _can_enter_pocket(object_ball, pocket, game):
+        return None
+    ghost = ghost_ball_position(object_ball, pocket, d)
+    points = mirror_route(cue_ball, ghost, cushions, game)
+    if points is None:
+        return None
+    quality = _route_is_playable(cue_ball, points, cushions, pockets)
+    if quality is None:
+        return None
+    cut = abs(angle_between_deg(direction_deg(points[-1], ghost), direction_deg(object_ball, pocket)))
+    if cut > MAX_CUT_ANGLE_DEG - 30:
+        return None
+    obstacles = table.positions_except(game.cue_ball, target)
+    legs = list(zip((cue_ball, *points), (*points, ghost)))
+    if not all(path_is_clear(a, b, obstacles + ([object_ball] if k < len(legs) - 1 else []), d)
+               for k, (a, b) in enumerate(legs)):
+        return None
+    if not path_is_clear(object_ball, pocket, obstacles, d):
+        return None
+    travel = sum(distance(a, b) for a, b in legs)
+    ease = (KICK_PENALTY * EXTRA_CUSHION_FACTOR ** (len(cushions) - 1) * quality
+            * math.cos(math.radians(cut)) ** 2 / (1.0 + 0.5 * travel + 1.0 * distance(object_ball, pocket)))
+    return PotOption(target, pocket_index, direction_deg(cue_ball, points[0]), cut, ease, target_heads_to=None,
+                     kind="kick", cushion_point=points[0], cushion_points=points)
+
+
+def all_multi_cushion_options(
+    table: TableState, targets: Iterable[str], pockets: list[Position], game: GameTable = SNOOKER_TABLE,
+    max_cushions: int = 3,
+) -> list[PotOption]:
+    """Every sensible bank and kick off two to `max_cushions` cushions, easiest first."""
+    import itertools
+
+    lines = cushion_lines(game)
+    options = []
+    for target in targets:
+        if target not in table.positions:
+            continue
+        for pocket_index, pocket in enumerate(pockets):
+            for n in range(2, max_cushions + 1):
+                for cushions in itertools.product(lines, repeat=n):
+                    for maker in (multi_bank_option, multi_kick_option):
+                        option = maker(table, target, pocket_index, pocket, cushions, game, pockets)
+                        if option is not None:
+                            options.append(option)
+    options.sort(key=lambda option: option.ease, reverse=True)
+    return options
+
+
 def _all_cushion_options(option_maker, table, targets, pockets, game) -> list[PotOption]:
     options = []
     for target in targets:
@@ -436,6 +600,25 @@ def all_kick_options(
 ) -> list[PotOption]:
     """Every sensible one-cushion kick (cue ball off a cushion first) of any of these balls, easiest first."""
     return _all_cushion_options(kick_option, table, targets, pockets, game)
+
+
+def path_miss_m(path, point: Position) -> float | None:
+    """How far to the side of `point` a ball's path went, in metres (signed).
+
+    `path` is the ball's positions in order (one per bounce or collision). The
+    stretch that passes nearest `point` gives the answer: + if `point` is to its
+    left, - if to its right. None if the path is too short to tell.
+    """
+    best = None
+    for a, b in zip(path, path[1:]):
+        length = distance(a, b)
+        if length < 1e-6:
+            continue
+        gap = _distance_to_segment(point, a, b)
+        if best is None or gap < best[0]:
+            ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+            best = (gap, ux * (point[1] - a[1]) - uy * (point[0] - a[0]))
+    return None if best is None else best[1]
 
 
 def bank_aim_error_deg(first_ball_path, mouth: Position) -> float | None:

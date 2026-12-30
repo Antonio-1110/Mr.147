@@ -37,7 +37,8 @@ from mr147.shot_planner.pot_geometry import (
     _distance_to_segment,
     cushion_lines,
     direction_deg,
-    mirror,
+    mirror_route,
+    path_miss_m,
 )
 from mr147.snooker.table import SNOOKER_TABLE, Position, distance
 from mr147.table_memory.table_state import TableState
@@ -64,40 +65,6 @@ class EscapeOption:
     @property
     def number_of_cushions(self) -> int:
         return len(self.cushions)
-
-
-def mirror_route(start: Position, end: Position, cushions: Iterable[Cushion], game: GameTable = SNOOKER_TABLE
-                 ) -> tuple[Position, ...] | None:
-    """Where a ball sent from `start` must meet each cushion, in order, to arrive at `end`.
-
-    The mirror method: reflect `end` in the cushions from the last back to the first,
-    then follow the straight line to each image in turn. None if the line misses a
-    cushion (it would meet another cushion or a corner first).
-    """
-    cushions = tuple(cushions)
-    images = [end]
-    for cushion in reversed(cushions):
-        images.append(mirror(images[-1], cushion))
-    images = images[::-1]  # images[k] is where to aim from the k-th point; images[-1] is `end` itself
-
-    half = (game.length / 2 - game.ball_radius, game.width / 2 - game.ball_radius)
-    points = []
-    here = start
-    for k, (axis, value) in enumerate(cushions):
-        aim_at = images[k]
-        span = aim_at[axis] - here[axis]
-        if abs(span) < 1e-9:
-            return None
-        t = (value - here[axis]) / span
-        if not 0.0 < t < 1.0:
-            return None
-        point = (here[0] + t * (aim_at[0] - here[0]), here[1] + t * (aim_at[1] - here[1]))
-        other = 1 - axis
-        if abs(point[other]) >= half[other]:  # past the end of this cushion: meets the next one first
-            return None
-        points.append(point)
-        here = point
-    return tuple(points)
 
 
 def _incidence_deg(start: Position, point: Position, cushion: Cushion) -> float:
@@ -213,14 +180,4 @@ def cue_ball_miss_m(cue_ball_path: tuple[Position, ...], target: Position, first
             if distance(path[i], first_ball_hit_at) <= ball_diameter + 0.002:
                 path = path[: i + 1]
                 break
-    best = None
-    for a, b in zip(path, path[1:]):
-        length = distance(a, b)
-        if length < 1e-6:
-            continue
-        gap = _distance_to_segment(target, a, b)
-        if best is None or gap < best[0]:
-            ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
-            side = ux * (target[1] - a[1]) - uy * (target[0] - a[0])
-            best = (gap, side)
-    return None if best is None else best[1]
+    return path_miss_m(path, target)
