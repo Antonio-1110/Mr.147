@@ -268,8 +268,8 @@ robot loop (look, plan, shoot, check) until the break ends, and scored.
 
 | Suite | Tables | Error levels | Time on 4 cores |
 |---|---|---|---|
-| `quick` | 2 of each kind (10) | perfect, realistic | about 10 minutes |
-| `full` | 6 of each kind (30) | perfect, realistic, rough | about 45 minutes |
+| `quick` | 2 of each kind (10) | perfect, realistic | about 7 minutes |
+| `full` | 6 of each kind (30) | perfect, realistic, rough | about 25 minutes |
 
 Kinds of table: `break_off` (15 reds after a simulated break-off, tied up),
 `open15` and `open6` (reds spread out), `break_off6` (a break-off table with 6

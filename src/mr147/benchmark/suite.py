@@ -77,8 +77,8 @@ def _positions(per_kind: int, first_seed: int = 0) -> tuple[Position, ...]:
     return tuple(Position(kind, first_seed + i) for kind in KINDS for i in range(per_kind))
 
 
-# Quick: 10 tables x 2 levels, after every change (about 10 minutes on 4 cores).
-# Full: 30 tables x 3 levels, before merging (about 45 minutes on 4 cores).
+# Quick: 10 tables x 2 levels, after every change (about 7 minutes on 4 cores).
+# Full: 30 tables x 3 levels, before merging (about 25 minutes on 4 cores).
 SUITES: dict[str, dict] = {
     "quick": {"positions": _positions(2), "levels": ("perfect", "realistic")},
     "full": {"positions": _positions(6), "levels": ("perfect", "realistic", "rough")},
