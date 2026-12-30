@@ -253,3 +253,54 @@ what really happened with the arm's error:
 **Precision is the hard part.** Over a metre, 0.1 degrees of aim error or 1-2 mm
 of camera error turns a pot into a miss. Tell the planner how precise the real
 hardware is (`Uncertainty`) so it picks shots that still go in.
+
+## Is the planner getting better? The benchmark
+
+Every planner change gets the same test: the same starting tables, the same arm
+and camera error, the same random draws. Each table is played through the real
+robot loop (look, plan, shoot, check) until the break ends, and scored.
+
+    uv run mr147-bench run --suite quick --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/baseline-main-quick.json benchmarks/my-change.json
+    uv run mr147-bench branches main my-branch --suite quick     # both branches, side by side
+    uv run mr147-bench show benchmarks/baseline-main-quick.json
+    uv run mr147-bench list
+
+| Suite | Tables | Error levels | Time on 4 cores |
+|---|---|---|---|
+| `quick` | 2 of each kind (10) | perfect, realistic | about 10 minutes |
+| `full` | 6 of each kind (30) | perfect, realistic, rough | about 45 minutes |
+
+Kinds of table: `break_off` (15 reds after a simulated break-off, tied up),
+`open15` and `open6` (reds spread out), `break_off6` (a break-off table with 6
+reds left in their clusters), `colours` (no reds). Error levels: `perfect` (no
+error: what the planner can do in theory), `realistic` (0.08 deg aim, 3% speed,
+1 mm camera, the same as `mr147.snooker.play`), `rough` (twice that). The planner
+is always told the level's numbers. `--planner quick` uses the smaller search of
+`play --quick` (about 4 times faster, weaker); only compare runs with the same
+planner setting.
+
+What it reports, overall and per error level (the results file also has each kind
+of table, every frame and every shot):
+
+- **clearance rate**: share of tables cleared completely
+- **mean, median and max break**, and **share of max break** (score over the best
+  possible from that table, so a 6-red table counts as much as a 15-red one)
+- **pot rate**: share of planned shots that potted the ball on, next to the
+  **planner's predicted chance** for them (if the prediction is well above the
+  pot rate, the stress test is too kind)
+- **position error**: how far the cue ball stopped from where the plan said
+  (median and 90th percentile, on shots that potted)
+- **fallback shots**: share of banks, kicks and multi-cushion routes, and how
+  often they went in
+- **plan time** per shot, and **endings**: missed, wrong ball, cue ball potted,
+  no plan (nothing pottable), cleared
+
+`compare` lines up two runs table by table. Once two planners choose differently
+on a table, the luck after that differs too, so it gives the change with a 95%
+range and says "more than luck" only when the range stays on one side of zero.
+It warns when the two runs used different suites or planner settings, or were run
+with uncommitted changes.
+
+Never change a kind of table or a suite once results exist for it: old results
+would stop being comparable. Add a new kind or suite instead.

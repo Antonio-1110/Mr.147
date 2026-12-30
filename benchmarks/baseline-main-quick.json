@@ -1,0 +1,3036 @@
+{
+ "results_version": 1,
+ "label": "main",
+ "suite": "quick",
+ "planner_preset": "default",
+ "max_shots": 40,
+ "levels": {
+  "perfect": {
+   "aim_deg": 0.0,
+   "speed_fraction": 0.0,
+   "tip_offset": 0.0,
+   "camera_mm": 0.0
+  },
+  "realistic": {
+   "aim_deg": 0.08,
+   "speed_fraction": 0.03,
+   "tip_offset": 0.02,
+   "camera_mm": 1.0
+  }
+ },
+ "code": {
+  "commit": "02c9e0e",
+  "branch": "HEAD",
+  "uncommitted_changes": false
+ },
+ "when": "2026-12-30T17:17:10+00:00",
+ "machine": {
+  "python": "3.13.18",
+  "pooltool": "0.5.0",
+  "cpus": 4,
+  "workers": 4
+ },
+ "wall_seconds": 416.4,
+ "summary": {
+  "overall": {
+   "frames": 20,
+   "clearance_rate": 0.45,
+   "mean_break": 41.6,
+   "median_break": 9.0,
+   "max_break": 147,
+   "share_of_max": 0.477,
+   "shots": 216,
+   "pot_rate": 0.958,
+   "predicted_chance": 0.969,
+   "position_error_mm": 13.5,
+   "position_error_median_mm": 0.0,
+   "position_error_p90_mm": 0.0,
+   "fallback_share": 0.046,
+   "fallback_shots": 10,
+   "fallback_pot_rate": 0.8,
+   "shot_kinds": {
+    "pot": 206,
+    "bank-1c": 9,
+    "kick-1c": 1
+   },
+   "plan_seconds": 7.31,
+   "plan_seconds_p95": 14.53,
+   "frame_seconds": 79.5,
+   "endings": {
+    "cleared": 9,
+    "no plan": 2,
+    "missed": 8,
+    "cue ball potted": 1
+   }
+  },
+  "by_level": {
+   "perfect": {
+    "frames": 10,
+    "clearance_rate": 0.9,
+    "mean_break": 80.4,
+    "median_break": 75.0,
+    "max_break": 147,
+    "share_of_max": 0.906,
+    "shots": 195,
+    "pot_rate": 1.0,
+    "predicted_chance": 1.0,
+    "position_error_mm": 0.0,
+    "position_error_median_mm": 0.0,
+    "position_error_p90_mm": 0.0,
+    "fallback_share": 0.041,
+    "fallback_shots": 8,
+    "fallback_pot_rate": 1.0,
+    "shot_kinds": {
+     "pot": 187,
+     "bank-1c": 8
+    },
+    "plan_seconds": 6.88,
+    "plan_seconds_p95": 13.99,
+    "frame_seconds": 135.0,
+    "endings": {
+     "cleared": 9,
+     "no plan": 1
+    }
+   },
+   "realistic": {
+    "frames": 10,
+    "clearance_rate": 0.0,
+    "mean_break": 2.8,
+    "median_break": 1.0,
+    "max_break": 9,
+    "share_of_max": 0.048,
+    "shots": 21,
+    "pot_rate": 0.571,
+    "predicted_chance": 0.686,
+    "position_error_mm": 233.1,
+    "position_error_median_mm": 146.8,
+    "position_error_p90_mm": 314.7,
+    "fallback_share": 0.095,
+    "fallback_shots": 2,
+    "fallback_pot_rate": 0.0,
+    "shot_kinds": {
+     "bank-1c": 1,
+     "pot": 19,
+     "kick-1c": 1
+    },
+    "plan_seconds": 11.23,
+    "plan_seconds_p95": 23.77,
+    "frame_seconds": 24.0,
+    "endings": {
+     "missed": 8,
+     "cue ball potted": 1,
+     "no plan": 1
+    }
+   }
+  },
+  "by_level_and_kind": {
+   "perfect/break_off": {
+    "frames": 2,
+    "clearance_rate": 1.0,
+    "mean_break": 147.0,
+    "median_break": 147.0,
+    "max_break": 147,
+    "share_of_max": 1.0,
+    "shots": 72,
+    "pot_rate": 1.0,
+    "predicted_chance": 1.0,
+    "position_error_mm": 0.0,
+    "position_error_median_mm": 0.0,
+    "position_error_p90_mm": 0.0,
+    "fallback_share": 0.056,
+    "fallback_shots": 4,
+    "fallback_pot_rate": 1.0,
+    "shot_kinds": {
+     "pot": 68,
+     "bank-1c": 4
+    },
+    "plan_seconds": 9.1,
+    "plan_seconds_p95": 17.54,
+    "frame_seconds": 329.9,
+    "endings": {
+     "cleared": 2
+    }
+   },
+   "perfect/break_off6": {
+    "frames": 2,
+    "clearance_rate": 1.0,
+    "mean_break": 75.0,
+    "median_break": 75.0,
+    "max_break": 75,
+    "share_of_max": 1.0,
+    "shots": 36,
+    "pot_rate": 1.0,
+    "predicted_chance": 1.0,
+    "position_error_mm": 0.0,
+    "position_error_median_mm": 0.0,
+    "position_error_p90_mm": 0.0,
+    "fallback_share": 0.056,
+    "fallback_shots": 2,
+    "fallback_pot_rate": 1.0,
+    "shot_kinds": {
+     "pot": 34,
+     "bank-1c": 2
+    },
+    "plan_seconds": 5.3,
+    "plan_seconds_p95": 10.18,
+    "frame_seconds": 96.6,
+    "endings": {
+     "cleared": 2
+    }
+   },
+   "perfect/colours": {
+    "frames": 2,
+    "clearance_rate": 1.0,
+    "mean_break": 27.0,
+    "median_break": 27.0,
+    "max_break": 27,
+    "share_of_max": 1.0,
+    "shots": 12,
+    "pot_rate": 1.0,
+    "predicted_chance": 1.0,
+    "position_error_mm": 0.0,
+    "position_error_median_mm": 0.0,
+    "position_error_p90_mm": 0.0,
+    "fallback_share": 0.083,
+    "fallback_shots": 1,
+    "fallback_pot_rate": 1.0,
+    "shot_kinds": {
+     "pot": 11,
+     "bank-1c": 1
+    },
+    "plan_seconds": 3.19,
+    "plan_seconds_p95": 4.37,
+    "frame_seconds": 19.1,
+    "endings": {
+     "cleared": 2
+    }
+   },
+   "perfect/open15": {
+    "frames": 2,
+    "clearance_rate": 0.5,
+    "mean_break": 78.0,
+    "median_break": 78.0,
+    "max_break": 147,
+    "share_of_max": 0.531,
+    "shots": 39,
+    "pot_rate": 1.0,
+    "predicted_chance": 1.0,
+    "position_error_mm": 0.0,
+    "position_error_median_mm": 0.0,
+    "position_error_p90_mm": 0.0,
+    "fallback_share": 0.0,
+    "fallback_shots": 0,
+    "fallback_pot_rate": null,
+    "shot_kinds": {
+     "pot": 39
+    },
+    "plan_seconds": 7.12,
+    "plan_seconds_p95": 12.07,
+    "frame_seconds": 139.0,
+    "endings": {
+     "no plan": 1,
+     "cleared": 1
+    }
+   },
+   "perfect/open6": {
+    "frames": 2,
+    "clearance_rate": 1.0,
+    "mean_break": 75.0,
+    "median_break": 75.0,
+    "max_break": 75,
+    "share_of_max": 1.0,
+    "shots": 36,
+    "pot_rate": 1.0,
+    "predicted_chance": 1.0,
+    "position_error_mm": 0.0,
+    "position_error_median_mm": 0.0,
+    "position_error_p90_mm": 0.0,
+    "fallback_share": 0.028,
+    "fallback_shots": 1,
+    "fallback_pot_rate": 1.0,
+    "shot_kinds": {
+     "pot": 35,
+     "bank-1c": 1
+    },
+    "plan_seconds": 5.01,
+    "plan_seconds_p95": 10.46,
+    "frame_seconds": 90.2,
+    "endings": {
+     "cleared": 2
+    }
+   },
+   "realistic/break_off": {
+    "frames": 2,
+    "clearance_rate": 0.0,
+    "mean_break": 0.0,
+    "median_break": 0.0,
+    "max_break": 0,
+    "share_of_max": 0.0,
+    "shots": 2,
+    "pot_rate": 0.0,
+    "predicted_chance": 0.4,
+    "position_error_mm": null,
+    "position_error_median_mm": null,
+    "position_error_p90_mm": null,
+    "fallback_share": 0.5,
+    "fallback_shots": 1,
+    "fallback_pot_rate": 0.0,
+    "shot_kinds": {
+     "bank-1c": 1,
+     "pot": 1
+    },
+    "plan_seconds": 40.02,
+    "plan_seconds_p95": 54.65,
+    "frame_seconds": 41.0,
+    "endings": {
+     "missed": 2
+    }
+   },
+   "realistic/break_off6": {
+    "frames": 2,
+    "clearance_rate": 0.0,
+    "mean_break": 5.0,
+    "median_break": 5.0,
+    "max_break": 9,
+    "share_of_max": 0.067,
+    "shots": 6,
+    "pot_rate": 0.667,
+    "predicted_chance": 0.744,
+    "position_error_mm": 414.6,
+    "position_error_median_mm": 181.1,
+    "position_error_p90_mm": 982.2,
+    "fallback_share": 0.0,
+    "fallback_shots": 0,
+    "fallback_pot_rate": null,
+    "shot_kinds": {
+     "pot": 6
+    },
+    "plan_seconds": 9.65,
+    "plan_seconds_p95": 15.16,
+    "frame_seconds": 30.0,
+    "endings": {
+     "missed": 2
+    }
+   },
+   "realistic/colours": {
+    "frames": 2,
+    "clearance_rate": 0.0,
+    "mean_break": 3.5,
+    "median_break": 3.5,
+    "max_break": 5,
+    "share_of_max": 0.13,
+    "shots": 5,
+    "pot_rate": 0.6,
+    "predicted_chance": 0.68,
+    "position_error_mm": 168.3,
+    "position_error_median_mm": 183.1,
+    "position_error_p90_mm": 205.7,
+    "fallback_share": 0.0,
+    "fallback_shots": 0,
+    "fallback_pot_rate": null,
+    "shot_kinds": {
+     "pot": 5
+    },
+    "plan_seconds": 4.26,
+    "plan_seconds_p95": 4.97,
+    "frame_seconds": 10.7,
+    "endings": {
+     "missed": 2
+    }
+   },
+   "realistic/open15": {
+    "frames": 2,
+    "clearance_rate": 0.0,
+    "mean_break": 4.5,
+    "median_break": 4.5,
+    "max_break": 8,
+    "share_of_max": 0.031,
+    "shots": 5,
+    "pot_rate": 0.6,
+    "predicted_chance": 0.733,
+    "position_error_mm": 117.4,
+    "position_error_median_mm": 54.5,
+    "position_error_p90_mm": 208.7,
+    "fallback_share": 0.2,
+    "fallback_shots": 1,
+    "fallback_pot_rate": 0.0,
+    "shot_kinds": {
+     "pot": 4,
+     "kick-1c": 1
+    },
+    "plan_seconds": 11.07,
+    "plan_seconds_p95": 13.83,
+    "frame_seconds": 27.7,
+    "endings": {
+     "cue ball potted": 1,
+     "missed": 1
+    }
+   },
+   "realistic/open6": {
+    "frames": 2,
+    "clearance_rate": 0.0,
+    "mean_break": 1.0,
+    "median_break": 1.0,
+    "max_break": 1,
+    "share_of_max": 0.013,
+    "shots": 3,
+    "pot_rate": 0.667,
+    "predicted_chance": 0.689,
+    "position_error_mm": 140.6,
+    "position_error_median_mm": 140.6,
+    "position_error_p90_mm": 240.7,
+    "fallback_share": 0.0,
+    "fallback_shots": 0,
+    "fallback_pot_rate": null,
+    "shot_kinds": {
+     "pot": 3
+    },
+    "plan_seconds": 7.11,
+    "plan_seconds_p95": 10.84,
+    "frame_seconds": 10.7,
+    "endings": {
+     "missed": 1,
+     "no plan": 1
+    }
+   }
+  }
+ },
+ "frames": [
+  {
+   "position": "break_off-0",
+   "kind": "break_off",
+   "seed": 0,
+   "level": "perfect",
+   "score": 147,
+   "best_possible": 147,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 280.21,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 21.81
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 12.412
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.405
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.882
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 17.028
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 16.568
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.437
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.238
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 12.03
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.528
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.658
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.032
+    },
+    {
+     "number": 13,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.328
+    },
+    {
+     "number": 14,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.295
+    },
+    {
+     "number": 15,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.188
+    },
+    {
+     "number": 16,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.974
+    },
+    {
+     "number": 17,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.732
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.435
+    },
+    {
+     "number": 19,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.578
+    },
+    {
+     "number": 20,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.899
+    },
+    {
+     "number": 21,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.998
+    },
+    {
+     "number": 22,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.025
+    },
+    {
+     "number": 23,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.437
+    },
+    {
+     "number": 24,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.053
+    },
+    {
+     "number": 25,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.519
+    },
+    {
+     "number": 26,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.752
+    },
+    {
+     "number": 27,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.522
+    },
+    {
+     "number": 28,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.422
+    },
+    {
+     "number": 29,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.248
+    },
+    {
+     "number": 30,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.906
+    },
+    {
+     "number": 31,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.011
+    },
+    {
+     "number": 32,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.735
+    },
+    {
+     "number": 33,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.764
+    },
+    {
+     "number": 34,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.241
+    },
+    {
+     "number": 35,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.921
+    },
+    {
+     "number": 36,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.172
+    }
+   ]
+  },
+  {
+   "position": "break_off-1",
+   "kind": "break_off",
+   "seed": 1,
+   "level": "perfect",
+   "score": 147,
+   "best_possible": 147,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 379.64,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 105.699
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 27.125
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 18.169
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 12.048
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 14.92
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.214
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.421
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 13.547
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.621
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.216
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.585
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.621
+    },
+    {
+     "number": 13,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.85
+    },
+    {
+     "number": 14,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.619
+    },
+    {
+     "number": 15,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 13.967
+    },
+    {
+     "number": 16,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.662
+    },
+    {
+     "number": 17,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.619
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.464
+    },
+    {
+     "number": 19,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.738
+    },
+    {
+     "number": 20,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.509
+    },
+    {
+     "number": 21,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.821
+    },
+    {
+     "number": 22,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.261
+    },
+    {
+     "number": 23,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.896
+    },
+    {
+     "number": 24,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.976
+    },
+    {
+     "number": 25,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.254
+    },
+    {
+     "number": 26,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.167
+    },
+    {
+     "number": 27,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.282
+    },
+    {
+     "number": 28,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.575
+    },
+    {
+     "number": 29,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.247
+    },
+    {
+     "number": 30,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.039
+    },
+    {
+     "number": 31,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.074
+    },
+    {
+     "number": 32,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.393
+    },
+    {
+     "number": 33,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.948
+    },
+    {
+     "number": 34,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.963
+    },
+    {
+     "number": 35,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.81
+    },
+    {
+     "number": 36,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.918
+    }
+   ]
+  },
+  {
+   "position": "open15-0",
+   "kind": "open15",
+   "seed": 0,
+   "level": "perfect",
+   "score": 9,
+   "best_possible": 147,
+   "cleared": false,
+   "ending": "no plan",
+   "seconds": 36.95,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.973
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 14.394
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.475
+    }
+   ]
+  },
+  {
+   "position": "open15-1",
+   "kind": "open15",
+   "seed": 1,
+   "level": "perfect",
+   "score": 147,
+   "best_possible": 147,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 241.04,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 12.79
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.599
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.912
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.813
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.746
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.659
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.757
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.988
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.278
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.089
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.047
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.263
+    },
+    {
+     "number": 13,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.974
+    },
+    {
+     "number": 14,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.922
+    },
+    {
+     "number": 15,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.271
+    },
+    {
+     "number": 16,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.403
+    },
+    {
+     "number": 17,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.857
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.961
+    },
+    {
+     "number": 19,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.845
+    },
+    {
+     "number": 20,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.379
+    },
+    {
+     "number": 21,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.286
+    },
+    {
+     "number": 22,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.923
+    },
+    {
+     "number": 23,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.174
+    },
+    {
+     "number": 24,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.993
+    },
+    {
+     "number": 25,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.262
+    },
+    {
+     "number": 26,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.82
+    },
+    {
+     "number": 27,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.159
+    },
+    {
+     "number": 28,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.798
+    },
+    {
+     "number": 29,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.828
+    },
+    {
+     "number": 30,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.074
+    },
+    {
+     "number": 31,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.254
+    },
+    {
+     "number": 32,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.471
+    },
+    {
+     "number": 33,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.774
+    },
+    {
+     "number": 34,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.227
+    },
+    {
+     "number": 35,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.17
+    },
+    {
+     "number": 36,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.985
+    }
+   ]
+  },
+  {
+   "position": "open6-0",
+   "kind": "open6",
+   "seed": 0,
+   "level": "perfect",
+   "score": 75,
+   "best_possible": 75,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 81.91,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.219
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.45
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 14.057
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.582
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.827
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.73
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.98
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.598
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.295
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.047
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.413
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.507
+    },
+    {
+     "number": 13,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.107
+    },
+    {
+     "number": 14,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.013
+    },
+    {
+     "number": 15,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.464
+    },
+    {
+     "number": 16,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.508
+    },
+    {
+     "number": 17,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.813
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.211
+    }
+   ]
+  },
+  {
+   "position": "open6-1",
+   "kind": "open6",
+   "seed": 1,
+   "level": "perfect",
+   "score": 75,
+   "best_possible": 75,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 98.54,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 11.184
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.707
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.582
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.116
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.98
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.025
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.297
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.459
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.638
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.206
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.652
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.633
+    },
+    {
+     "number": 13,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 6.05
+    },
+    {
+     "number": 14,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.888
+    },
+    {
+     "number": 15,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.351
+    },
+    {
+     "number": 16,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.39
+    },
+    {
+     "number": 17,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.313
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.926
+    }
+   ]
+  },
+  {
+   "position": "break_off6-0",
+   "kind": "break_off6",
+   "seed": 0,
+   "level": "perfect",
+   "score": 75,
+   "best_possible": 75,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 93.37,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.101
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.388
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.626
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.371
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 8.636
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 9.964
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.543
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.074
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.246
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.205
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.077
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.296
+    },
+    {
+     "number": 13,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.498
+    },
+    {
+     "number": 14,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.93
+    },
+    {
+     "number": 15,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.756
+    },
+    {
+     "number": 16,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.463
+    },
+    {
+     "number": 17,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.998
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.712
+    }
+   ]
+  },
+  {
+   "position": "break_off6-1",
+   "kind": "break_off6",
+   "seed": 1,
+   "level": "perfect",
+   "score": 75,
+   "best_possible": 75,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 99.84,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 20.304
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.432
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 10.403
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.761
+    },
+    {
+     "number": 5,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 7.389
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.844
+    },
+    {
+     "number": 7,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.977
+    },
+    {
+     "number": 8,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.873
+    },
+    {
+     "number": 9,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 5.703
+    },
+    {
+     "number": 10,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.717
+    },
+    {
+     "number": 11,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.494
+    },
+    {
+     "number": 12,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.442
+    },
+    {
+     "number": 13,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 0.991
+    },
+    {
+     "number": 14,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.588
+    },
+    {
+     "number": 15,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.858
+    },
+    {
+     "number": 16,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.439
+    },
+    {
+     "number": 17,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.51
+    },
+    {
+     "number": 18,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.309
+    }
+   ]
+  },
+  {
+   "position": "colours-0",
+   "kind": "colours",
+   "seed": 0,
+   "level": "perfect",
+   "score": 27,
+   "best_possible": 27,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 20.69,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.148
+    },
+    {
+     "number": 2,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.486
+    },
+    {
+     "number": 3,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.101
+    },
+    {
+     "number": 4,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.649
+    },
+    {
+     "number": 5,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.858
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.42
+    }
+   ]
+  },
+  {
+   "position": "colours-1",
+   "kind": "colours",
+   "seed": 1,
+   "level": "perfect",
+   "score": 27,
+   "best_possible": 27,
+   "cleared": true,
+   "ending": "cleared",
+   "seconds": 17.59,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.351
+    },
+    {
+     "number": 2,
+     "ball_on": "green",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 2.459
+    },
+    {
+     "number": 3,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 4.28
+    },
+    {
+     "number": 4,
+     "ball_on": "blue",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.399
+    },
+    {
+     "number": 5,
+     "ball_on": "pink",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 3.592
+    },
+    {
+     "number": 6,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 1.0,
+     "potted": true,
+     "position_error_mm": 0.0,
+     "plan_seconds": 1.484
+    }
+   ]
+  },
+  {
+   "position": "break_off-0",
+   "kind": "break_off",
+   "seed": 0,
+   "level": "realistic",
+   "score": 0,
+   "best_possible": 147,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 25.22,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "bank",
+     "cushions": 1,
+     "predicted_chance": 0.2333,
+     "predicted_position": 0.6907,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 23.765
+    }
+   ]
+  },
+  {
+   "position": "break_off-1",
+   "kind": "break_off",
+   "seed": 1,
+   "level": "realistic",
+   "score": 0,
+   "best_possible": 147,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 56.77,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.5667,
+     "predicted_position": 0.5942,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 56.277
+    }
+   ]
+  },
+  {
+   "position": "open15-0",
+   "kind": "open15",
+   "seed": 0,
+   "level": "realistic",
+   "score": 8,
+   "best_possible": 147,
+   "cleared": false,
+   "ending": "cue ball potted",
+   "seconds": 38.73,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.9333,
+     "predicted_position": 0.8613,
+     "potted": true,
+     "position_error_mm": 50.6,
+     "plan_seconds": 12.197
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.8667,
+     "predicted_position": 0.9837,
+     "potted": true,
+     "position_error_mm": 54.5,
+     "plan_seconds": 12.812
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.8,
+     "predicted_position": 0.4481,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 13.678
+    }
+   ]
+  },
+  {
+   "position": "open15-1",
+   "kind": "open15",
+   "seed": 1,
+   "level": "realistic",
+   "score": 1,
+   "best_possible": 147,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 16.72,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.9667,
+     "predicted_position": 0.5964,
+     "potted": true,
+     "position_error_mm": 247.2,
+     "plan_seconds": 13.871
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "kick",
+     "cushions": 1,
+     "predicted_chance": 0.1,
+     "predicted_position": 0.8566,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 2.778
+    }
+   ]
+  },
+  {
+   "position": "open6-0",
+   "kind": "open6",
+   "seed": 0,
+   "level": "realistic",
+   "score": 1,
+   "best_possible": 75,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 10.23,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.9667,
+     "predicted_position": 0.2918,
+     "potted": true,
+     "position_error_mm": 15.5,
+     "plan_seconds": 8.375
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.3667,
+     "predicted_position": 0.9111,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 1.835
+    }
+   ]
+  },
+  {
+   "position": "open6-1",
+   "kind": "open6",
+   "seed": 1,
+   "level": "realistic",
+   "score": 1,
+   "best_possible": 75,
+   "cleared": false,
+   "ending": "no plan",
+   "seconds": 11.18,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.7333,
+     "predicted_position": 0.6841,
+     "potted": true,
+     "position_error_mm": 265.7,
+     "plan_seconds": 11.113
+    }
+   ]
+  },
+  {
+   "position": "break_off6-0",
+   "kind": "break_off6",
+   "seed": 0,
+   "level": "realistic",
+   "score": 1,
+   "best_possible": 75,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 22.15,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.3,
+     "predicted_position": 0.4453,
+     "potted": true,
+     "position_error_mm": 1265.9,
+     "plan_seconds": 12.039
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.8667,
+     "predicted_position": 0.9065,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 8.675
+    }
+   ]
+  },
+  {
+   "position": "break_off6-1",
+   "kind": "break_off6",
+   "seed": 1,
+   "level": "realistic",
+   "score": 9,
+   "best_possible": 75,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 37.91,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.5667,
+     "predicted_position": 0.6959,
+     "potted": true,
+     "position_error_mm": 320.1,
+     "plan_seconds": 16.205
+    },
+    {
+     "number": 2,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.9,
+     "predicted_position": 0.6654,
+     "potted": true,
+     "position_error_mm": 42.0,
+     "plan_seconds": 8.74
+    },
+    {
+     "number": 3,
+     "ball_on": "red",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 1.0,
+     "predicted_position": 0.8311,
+     "potted": true,
+     "position_error_mm": 30.5,
+     "plan_seconds": 7.513
+    },
+    {
+     "number": 4,
+     "ball_on": "black",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.8333,
+     "predicted_position": 0.7342,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 4.719
+    }
+   ]
+  },
+  {
+   "position": "colours-0",
+   "kind": "colours",
+   "seed": 0,
+   "level": "realistic",
+   "score": 5,
+   "best_possible": 27,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 12.33,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.7,
+     "predicted_position": 0.5988,
+     "potted": true,
+     "position_error_mm": 110.5,
+     "plan_seconds": 4.657
+    },
+    {
+     "number": 2,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.7667,
+     "predicted_position": 0.7812,
+     "potted": true,
+     "position_error_mm": 211.4,
+     "plan_seconds": 3.391
+    },
+    {
+     "number": 3,
+     "ball_on": "brown",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.6333,
+     "predicted_position": 0.7657,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 4.263
+    }
+   ]
+  },
+  {
+   "position": "colours-1",
+   "kind": "colours",
+   "seed": 1,
+   "level": "realistic",
+   "score": 2,
+   "best_possible": 27,
+   "cleared": false,
+   "ending": "missed",
+   "seconds": 8.99,
+   "shots": [
+    {
+     "number": 1,
+     "ball_on": "yellow",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.8,
+     "predicted_position": 0.6646,
+     "potted": true,
+     "position_error_mm": 183.1,
+     "plan_seconds": 3.919
+    },
+    {
+     "number": 2,
+     "ball_on": "green",
+     "kind": "pot",
+     "cushions": 0,
+     "predicted_chance": 0.5,
+     "predicted_position": 0.7976,
+     "potted": false,
+     "position_error_mm": null,
+     "plan_seconds": 5.053
+    }
+   ]
+  }
+ ]
+}
