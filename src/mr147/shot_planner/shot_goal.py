@@ -31,6 +31,10 @@ class ShotGoal:
                   score how open the table is (see table_openness.py). None = don't care.
     combination_onto: (table) -> balls worth potting off a target (a combination shot).
                   None = the game doesn't want combinations planned.
+    is_fair_hit:  (result) -> was it a legal shot even though nothing went in? Used when
+                  there is no pot and the planner only has to escape a snooker. None =
+                  the cue ball hits one of `targets` first, stays on the table, and
+                  nothing but targets goes down.
     """
 
     targets: frozenset[str]
@@ -39,3 +43,4 @@ class ShotGoal:
     respot: Callable[[TableState, ShotResult], TableState] = _no_respots
     balls_to_clear: Callable[[TableState], Iterable[str]] | None = None
     combination_onto: Callable[[TableState], Iterable[str]] | None = None
+    is_fair_hit: Callable[[ShotResult], bool] | None = None
