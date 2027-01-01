@@ -36,3 +36,19 @@ times only between runs on the same computer. When the planner on main gets bett
 record a new baseline.
 
 `benchmarks/runs/` (made by `mr147-bench branches`) is not kept in git.
+
+## Pool (9-ball, 10-ball, Chinese 8-ball)
+
+`pool-baseline.json`: the standard pool test on main at 2ed832c (2027-01-01), all 60 tables of each game,
+with the planner as the robot plays. Compare a change against it:
+
+    uv run mr147-bench pool --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/pool-baseline.json benchmarks/my-change.json
+
+| | clears | gets through | shot success | tables with no chance |
+|---|---|---|---|---|
+| 9-ball | 68.9% +-4 | 80.2% +-4 | 95.6% | 1 of 60 |
+| 10-ball | 41.0% +-7 | 59.9% +-6 | 91.6% | 7 of 60 |
+| Chinese 8-ball | 2.4% +-1 | 37.4% +-3 | 65.4% | 20 of 60 |
+
+It took 11 minutes on 4 cores. When the planner on main gets better, record a new baseline.
