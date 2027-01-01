@@ -298,21 +298,28 @@ pooltool's one pair at a time (`GameTable.rack_contact`).
 `--keep-going-after-break` plays on after a dry or illegal break, to measure the run-out;
 the last line of the summary counts the racks that also hold up under match rules.
 
-**The 1 into the middle pocket** (9-ball): `--middle-pocket-break` racks with the 9 on the foot
-spot, as many professional events do, and cuts the 1 from the side into the middle pocket on the
-other side. The cue ball is put down about 2 mm off, so the robot looks again and re-aims. With
-today's arm error the 1 goes in on 78-93% of racks and some ball drops on 88-94%, for gaps of
-0.01-0.03 mm between racked balls. It needs a rack like that: 69% with no gap at all, 43% at
-0.05 mm, 8% on a hand rack (0.5 mm).
+**The break** (9-ball and 10-ball) sends the 1 into the middle pocket: the cue ball starts to one
+side and cuts the 1 across into the middle pocket on the other side. 9-ball racks with the 9 on
+the foot spot, as many professional events do. The cue ball is put down about 2 mm off, so the
+robot looks again and re-aims. It hits at a normal break speed (the cue ball leaves at about
+10 m/s, 22-23 mph; professionals do 25-30 mph). How often the 1 goes in, with today's arm error:
 
-    uv run python -m mr147.pool.play --middle-pocket-break --seed 700
+| Gap between racked balls | 9-ball | 10-ball |
+|---|---|---|
+| 0.01 mm | 90% | 82% |
+| 0.02 mm | 93% | 67% |
+| 0.03 mm (the default rack) | 78% | 48% |
+| 0.05 mm | 43% | 24% |
+
+On a looser rack (`--rack-gap 0.0005` is a hand rack) the 1 hardly ever gets there, so the robot
+breaks from the middle to drop any ball: 62% in 9-ball, 58% in 10-ball.
+
+    uv run python -m mr147.pool.play --seed 700
+    uv run python -m mr147.pool.play --seed 700 --no-middle-pocket-break   # hand rack
 
 **10-ball** is lowest ball first like 9-ball, with two differences: after the break every shot
 is called (that ball, that pocket), and the 10 only wins as the last ball. Dropped earlier,
-even on the break, it goes back on the foot spot. The robot breaks full on the 1 from beside
-a long rail at 12 m/s and drops a ball on about 73% of racks with today's arm error; its 9-ball
-break, from the middle at 11 m/s, on about 64% (`TEN_BALL_BREAKS`, `NINE_BALL_BREAKS` in
-`pool/break_shot.py`). Measure other breaks with `python -m mr147.pool.break_study --game ten`.
+even on the break, it goes back on the foot spot. Measure other breaks with `python -m mr147.pool.break_study --game ten`.
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works

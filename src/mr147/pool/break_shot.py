@@ -70,8 +70,8 @@ class BreakSettings:
     # "chinese": CHINESE_BREAK, or CHINESE_TEMPLATE_BREAK when rack_gap says the balls touch
     # (no search, judged on fresh racks).
     # "middle_pocket": the 1 into the middle pocket (MIDDLE_POCKET_BREAKS). Needs `nine_on_spot`
-    # and a rack with every ball touching.
-    # "nine_ball", "ten_ball": the best breaks from the study (NINE_BALL_BREAKS, TEN_BALL_BREAKS).
+    # and a tight rack. "ten_middle_pocket": the same in 10-ball (TEN_BALL_MIDDLE_POCKET_BREAKS).
+    # "nine_ball", "ten_ball": the best breaks on a loose rack (NINE_BALL_BREAKS, TEN_BALL_BREAKS).
     style: str = "grid"
     display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
     nine_on_spot: bool = False  # 9-ball racked with the 9, not the 1, on the foot spot
@@ -82,11 +82,15 @@ class BreakSettings:
 # rack balls pushing at once (physics/rack_contact.py), today's arm error, 0.5 mm racks that the
 # breaks were not chosen on. Numbers before that date came from a rack model that dropped too many.
 
-# 9-ball: straight at the 1 from the middle, hard. Drops a ball without a scratch on 64% of 600
-# racks and leaves a shot on 69%; 64% too with balls 0.1 mm or 1 mm apart.
+# Speeds here are the cue's. The cue ball leaves about 1.5 times faster, and professionals break at
+# 25-30 mph, 11-13 m/s for the cue ball (drdavepoolinfo.com), so 9-ball and 10-ball breaks stay at
+# 8.5 m/s (12.7 m/s for the ball) or less. Before 2027-01-02 they went up to 12 (18 m/s, 40 mph).
+
+# 9-ball on a loose rack (0.5 mm gaps, racked by hand), where nothing sends the 1 to a middle
+# pocket: straight at the 1 from the middle. Drops a ball without a foul on 62% of 500 racks
+# (71% at the old 11 m/s).
 NINE_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.0, 0.0, 11.0, 0.05),
-    (0.0, 0.0, 10.0, 0.05),  # 66% of 300 racks
+    (0.0, 0.0, 8.5, 0.05),
 )
 
 # 9-ball from beside a long rail, to drop the wing ball. Behind the centre break on hand racks
@@ -96,11 +100,10 @@ SIDE_RAIL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
     (0.59, -0.1, 11.0, 0.2),
 )
 
-# 10-ball: full on the 1 from beside a long rail, hard. Drops a ball on 73% of 600 racks; 62% at
-# 0.1 mm, 54% at 1 mm. The soft head-on break used before (7 m/s) really drops one on 41%.
+# 10-ball on a loose rack: drops a ball on 58% of 500 racks (75% at the old 12 m/s).
 TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.59, 0.0, 12.0, 0.05),
-    (0.4, -0.1, 12.0, 0.05),  # 71%
+    (0.0, 0.6, 8.5, 0.05),
+    (0.4, 0.0, 8.5, 0.05),  # 56%
 )
 
 # 9-ball, the professionals' cut break: 9 on the foot spot, cue ball off to one side, a cut on the
@@ -116,7 +119,18 @@ TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
     (0.45, 0.55, 6.5, -0.12),
 )
-KNOWN_BREAKS = {"middle_pocket": MIDDLE_POCKET_BREAKS, "nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
+# 10-ball, the same idea with the 1 on the foot spot. The 1 has 10 cm further to go than in 9-ball,
+# so it misses more. 2027-01-02 study, 400 unseen racks per gap, aimed again as above:
+#   gap between balls (mm)    0    0.01  0.02  0.03  0.04  0.05  0.1
+#   1 in that middle pocket   74%  82%   67%   48%   27%   24%   6%
+#   some ball drops, no foul  79%  88%   83%   62%   58%   56%   44%
+TEN_BALL_MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.49, 0.365, 7.0, 0.11),
+)
+# Racks looser than this are broken with NINE_BALL_BREAKS or TEN_BALL_BREAKS instead (pool.play).
+LOOSEST_MIDDLE_POCKET_RACK = 0.00005  # metres
+KNOWN_BREAKS = {"middle_pocket": MIDDLE_POCKET_BREAKS, "ten_middle_pocket": TEN_BALL_MIDDLE_POCKET_BREAKS,
+                "nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
 
 # The most repeatable break found (2026-12-24, realistic rack, about 750 breaks searched): soft,
