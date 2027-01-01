@@ -1,0 +1,38 @@
+# Benchmark results
+
+Results files from `mr147-bench` (see the main README, "Is the planner getting better?").
+
+| File | What |
+|---|---|
+| `baseline-main-quick.json` | main at 02c9e0e, quick suite, default planner |
+| `snooker-escapes-quick.json` | PR #33 (claude/snooker-escapes) at b33d1ef, same suite |
+| `baseline-main-full.json` | main at 02c9e0e, full suite, default planner |
+| `snooker-escapes-full.json` | PR #33 at b33d1ef, full suite |
+
+Compare a new run against the baseline:
+
+    uv run mr147-bench run --suite quick --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/baseline-main-quick.json benchmarks/my-change.json
+
+Baseline numbers (main, full suite):
+
+| | perfect | realistic | rough |
+|---|---|---|---|
+| tables cleared | 25 of 30 | 0 of 30 | 0 of 30 |
+| mean break | 82.6 | 7.7 | 2.0 |
+| max break | 147 | 32 | 9 |
+| pot rate (planner's predicted chance) | 100% (100%) | 70% (68%) | 46% (45%) |
+| cue ball position error, median / 90th percentile | 0 / 0 mm | 101 / 727 mm | 116 / 588 mm |
+| fallback shots (banks, kicks) | 2.5% | 7.3% | 13% |
+| plan time per shot | 7.2 s | 9.9 s | 12.7 s |
+
+With perfect hardware all 5 tables that weren't cleared ended with no plan (no
+pot the planner could find). With realistic error the breaks end on misses: at a
+70% pot rate a break lasts about 3 shots, and a 147 needs 36 in a row.
+
+These were run on a 4-core cloud machine (Linux, Python 3.13, pooltool 0.5.0, panda3d
+1.10.16 from PyPI). Scores don't depend on the machine; plan times do, so compare
+times only between runs on the same computer. When the planner on main gets better,
+record a new baseline.
+
+`benchmarks/runs/` (made by `mr147-bench branches`) is not kept in git.
