@@ -511,11 +511,15 @@ def pot_option_chance(option: PotOption, table: TableState, game: GameTable,
         return 0.0
     from mr147.shot_planner.pocket_window import pot_chance
 
+    # Only measured for angled pool jaws; other tables keep the wide pocket's numbers.
+    measured = game.simulator_style == "pool" and game.jaws == "angled"
+    corner = game.corner_pocket_opening if measured else AMERICAN_CORNER_OPENING
     chance = pot_chance(option.cut_angle_deg, option.cue_to_ghost, option.window_half_width_deg,
-                        aim_error_deg, camera_error_m, game.ball_diameter)
+                        aim_error_deg, camera_error_m, game.ball_diameter, corner)
     if _cue_ball_near_cushion(table.positions[game.cue_ball], game):
         chance *= CUE_ON_CUSHION_FACTOR
     return chance
 
 
+AMERICAN_CORNER_OPENING = 0.1159  # metres; see pocket_window.CHANCE_FITS
 CUE_ON_CUSHION_FACTOR = 0.85  # a cue ball frozen or close to a cushion is hard to hit cleanly

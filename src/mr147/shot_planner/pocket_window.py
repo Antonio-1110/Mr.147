@@ -36,27 +36,41 @@ class Window:
         return (ball[0] + how_far * math.cos(a), ball[1] + how_far * math.sin(a))
 
 
-# Fitted on 296 simulated single pots (pooltool, 9-ball table, aim error 0.03 deg,
-# camera 0.5 mm): the chance the planner really got, against this formula. The fit
-# says the object ball goes about 1.8x as far off line as the simple contact
-# geometry predicts (throw, spin, the cue ball's own error), and balls slightly
-# outside the window still drop about 2.7 degrees beyond it (rattles in off a jaw).
-CHANCE_ERROR_SCALE = 1.79
-CHANCE_EXTRA_TOLERANCE_RAD = 0.047
+# Fitted on simulated 9-ball pots (pooltool, aim error 0.03 deg): the chance the planner really
+# got, against the formula in pot_chance. The object ball goes 1.6-1.8x as far off line as the
+# simple contact geometry predicts (throw, spin, the cue ball's own error), and balls slightly
+# outside the window still drop (rattles in off a jaw). How far outside depends on the pocket:
+#     corner opening   error scale   extra tolerance
+#     115.9 mm         1.79          0.047 rad (2.7 degrees)   296 pots, camera 0.5 mm
+#     101.6 mm (4")    1.63          0.022 rad (1.3 degrees)   400 pots, camera 0.25 mm, 2026-12-28
+# With the wide pocket's numbers on 4" pockets the planner took next shots for easier than they
+# are: pots it called 97-99.5% went in 91.5%. Corrected, it clears 74% of 120 racks, not 70%.
+CHANCE_FITS = ((0.1016, 1.63, 0.022), (0.1159, 1.79, 0.047))  # (corner opening, scale, tolerance)
+
+
+def chance_fit(corner_opening: float) -> tuple[float, float]:
+    """(error scale, extra tolerance in radians) for pockets this wide (metres).
+
+    In between the two measured pockets: in proportion. Outside them: the nearest one.
+    """
+    (narrow, scale_n, extra_n), (wide, scale_w, extra_w) = CHANCE_FITS
+    t = min(1.0, max(0.0, (corner_opening - narrow) / (wide - narrow)))
+    return scale_n + t * (scale_w - scale_n), extra_n + t * (extra_w - extra_n)
 
 
 def pot_chance(cut_deg: float, cue_to_ghost: float, half_width_deg: float, aim_error_deg: float,
-               camera_error_m: float, ball_diameter: float) -> float:
+               camera_error_m: float, ball_diameter: float, corner_opening: float = CHANCE_FITS[1][0]) -> float:
     """About how often a direct pot goes in with this much arm and camera error (0..1).
 
     An aim error moves the contact point sideways by (distance x angle); that turns the
     object ball by (sideways shift / ball diameter / cos(cut)). Each ball's position
     error moves the contact point too. The ball drops while it stays inside the window.
     """
+    scale, extra_tolerance = chance_fit(corner_opening)
     shift = math.hypot(cue_to_ghost * math.radians(aim_error_deg), math.sqrt(2) * camera_error_m)
     cos_cut = math.cos(math.radians(min(cut_deg, 85.0)))
-    spread = CHANCE_ERROR_SCALE * shift / (ball_diameter * cos_cut)  # radians, 1 sd
-    tolerance = math.radians(half_width_deg) + CHANCE_EXTRA_TOLERANCE_RAD
+    spread = scale * shift / (ball_diameter * cos_cut)  # radians, 1 sd
+    tolerance = math.radians(half_width_deg) + extra_tolerance
     if spread <= 0:
         return 1.0
     return math.erf(tolerance / (math.sqrt(2) * spread))

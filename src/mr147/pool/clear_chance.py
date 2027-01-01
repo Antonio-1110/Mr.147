@@ -24,13 +24,14 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from mr147.game_table import GameTable
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator, ShotResult
 from mr147.pool.break_shot import BreakPlanner, BreakSettings
 from mr147.pool.layouts import nine_ball_rack
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
-from mr147.pool.table import POOL_TABLE
+from mr147.pool.table import POOL_TABLE, with_pockets
 from mr147.shot_planner import CueArmError, PlannerSettings, ShotPlanner, Uncertainty
 
 
@@ -106,10 +107,10 @@ class ReplayedTable(SimulatedPoolTable):
         self._last_shot_ended = time.time()
 
 
-def rack_chance(seed: int, settings: PlannerSettings, replays: int = 100) -> RackChance:
+def rack_chance(seed: int, settings: PlannerSettings, replays: int = 100, game_table: GameTable = POOL_TABLE) -> RackChance:
     """The chance of clearing 9-ball rack `seed` from after the break, with the error in `settings`."""
     started = time.time()
-    physics = PhysicsSimulator(POOL_TABLE)
+    physics = PhysicsSimulator(game_table)
     arm = settings.uncertainty.cue_arm
     table = ReplayedTable(nine_ball_rack(random.Random(seed)), physics, cue_arm_error=arm,
                           camera_error_m=settings.uncertainty.camera_error_m, random_seed=seed, replays=replays)
@@ -142,14 +143,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--set", type=_setting, action="append", default=[], metavar="NAME=VALUE",
                         help="change a PlannerSettings value, e.g. position_weight=1.0 or speeds=[0.8,1.3]")
     parser.add_argument("--out", type=Path, help="also write every rack and shot here, one JSON line per rack")
+    parser.add_argument("--pockets", type=lambda text: tuple(float(mm) / 1000 for mm in text.split(",")), metavar="C,M",
+                        help="corner and middle pocket openings in mm, e.g. 101.6,114.3 for the pros' 4-inch tables")
     args = parser.parse_args(argv)
 
     error = Uncertainty(CueArmError(args.aim_error_deg, args.speed_error_pct / 100, 0.01), args.camera_error_mm / 1000)
     make_settings = PlannerSettings.forgiving if args.forgiving else PlannerSettings
+    game_table = with_pockets(POOL_TABLE, *args.pockets) if args.pockets else POOL_TABLE
     racks: list[RackChance] = []
     with ProcessPoolExecutor(args.workers) as pool:
         waiting = [pool.submit(rack_chance, seed, make_settings(uncertainty=error, random_seed=seed, **dict(args.set)),
-                               args.replays) for seed in range(args.seed, args.seed + args.racks)]
+                               args.replays, game_table) for seed in range(args.seed, args.seed + args.racks)]
         for job in waiting:
             rack = job.result()
             racks.append(rack)
