@@ -163,16 +163,6 @@ class PlannerSettings:
     three_ahead_weight: float = 1.0  # as two_ahead_weight, for the three-ahead value
     # The quick searches inside it stop at the first shot this good: most next shots are easy.
     three_ahead_good_enough: float = 0.98
-    # No good shot here (the best score is under hard_below): compare more shots, and replay each
-    # this many times. 30 replays are rough for a shot that goes in half the time, and the one
-    # that looks best is then often just the luckiest: banks rated 75% really went in 55%.
-    hard_shot_replays: int = 0  # 0 switches it off
-    hard_below: float = 0.85
-    hard_confirm_top: int = 6
-    # Play the chosen shot this many times at each of a few slightly different aims, and keep the
-    # aim in the middle of what works best (see _centre_aim). 0 switches it off.
-    centre_aim_replays: int = 0
-    centre_aim_offsets: tuple[float, ...] = (-0.09, -0.06, -0.03, 0.0, 0.03, 0.06, 0.09)  # degrees
     # Judge the pots after this one by distance to the pocket and cue speed as well
     # (pocket_window.full_pot_chance). Only on tables with angled pool jaws.
     full_pot_chance: bool = False
@@ -230,12 +220,15 @@ class PlannerSettings:
         picked by their whole landing area, and there are more speeds and side spins to pick
         from. 9-ball, 60 racks, 2026-12-25 (pool.clear_chance): the chance of clearing a rack
         went from 54% to 68%. The extra speeds and spins alone gave nothing (52%).
-        2027-01-01: the best shots are fine-tuned and later pots judged with full_pot_chance:
-        63% to 75% on the 60 practice tables of the standard pool test.
+        2027-01-01, on the 60 practice tables of the standard pool test: fine-tuning the best 6
+        shots and judging later pots with full_pot_chance took 63% to 75%; fine-tuning 12 and
+        replaying every shot more often, to 81%. That is about 15 s a shot on one core, 6 s on
+        four (SimulatorWithHelpers). Looking three balls ahead on top added 1%, within luck.
         """
-        return cls(**{**dict(position_weight=1.0, landing_replays=6, push_out_wide=True,
+        return cls(**{**dict(position_weight=1.0, push_out_wide=True,
                              speeds=(0.6, 0.9, 1.3, 1.7, 2.2, 3.0), sides=(-0.3, 0.0, 0.3),
-                             refine_shots=6, full_pot_chance=True), **changes})
+                             full_pot_chance=True, refine_shots=12, refine_rounds=3, landing_replays=16,
+                             stress_test_replays=60, confirm_replays=100, confirm_top=5), **changes})
     # Escapes (plan_escape): when there is nothing to pot, the easiest-looking this-many
     # routes onto the ball on (straight, or off up to `escape_max_cushions` cushions) are
     # tuned in the simulator at each speed, then stress tested. 0 switches them off.
@@ -559,15 +552,8 @@ class ShotPlanner:
             confirmed = tuple(sorted(finalists, key=lambda p: p.score, reverse=True))
             candidate_of = {id(p): c for p, (_, c) in zip(finalists, tested)}
         elif s.confirm_top and s.confirm_replays and s.stress_test_replays:
-            replays = s.confirm_replays
-            if s.hard_shot_replays and max((p.score for p in finalists), default=0.0) < s.hard_below:
-                replays = s.hard_shot_replays
-                known = {id(c) for _, c in to_confirm}
-                by_score = sorted(zip(finalists, tested), key=lambda pair: pair[0].score, reverse=True)
-                to_confirm += [pair for _, pair in by_score if id(pair[1]) not in known][
-                    : max(0, s.hard_confirm_top - len(to_confirm))]
-            self._replay_ahead(table, [c.shot for _, c in to_confirm], rng, replays)
-            tested = [(self._stress_test(table, c, goal, rng, replays, retune=False), c)
+            self._replay_ahead(table, [c.shot for _, c in to_confirm], rng, s.confirm_replays)
+            tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays, retune=False), c)
                       for _, c in to_confirm]
             if s.no_real_next_shot_factor < 1.0:
                 tested = [(self._check_next_shot(p, c, goal), c) for p, c in tested]
@@ -586,44 +572,10 @@ class ShotPlanner:
         if (s.trust_simulation and choice is not None and choice.two_ahead is not None
                 and (play_out or choice.two_ahead < s.trust_verify_below)):
             choice = self._verify(confirmed, choice, candidate_of, goal, goal.shots_left - 1 if play_out else 2)
-        if choice is not None and s.centre_aim_replays and not s.trust_simulation:
-            candidate = next((c for p, c in tested if p.shot == choice.shot), None)
-            if candidate is not None:
-                centred = self._centre_aim(table, choice, candidate, goal)
-                confirmed = tuple(centred if p is choice else p for p in confirmed)
-                choice = centred
         if choice is not None and confirmed:
             confirmed = (choice,) + tuple(p for p in confirmed if p is not choice)
         self.last_search = PlanSearch(table, tuple(sorted(goal.targets)), tried, finalists, confirmed)
         return choice
-
-    def _centre_aim(self, table: TableState, plan: PlannedShot, candidate: "_Candidate", goal: ShotGoal) -> PlannedShot:
-        """The same shot with its aim moved a little to where it works most often.
-
-        The aim is tuned to send the ball at the middle of the pocket with a perfect hit. With
-        today's arm the best aim can be to one side: a jaw or a blocking ball close to one edge,
-        or a cue ball that scratches when it goes a little wide. Every aim gets the same errors,
-        and is judged together with its neighbours, so that luck doesn't pick it.
-        """
-        s = self.settings
-        if plan.chance_of_potting >= 0.99:
-            return plan
-        shots = [replace(candidate.shot, direction_deg=candidate.shot.direction_deg + d) for d in s.centre_aim_offsets]
-        self._replay_ahead(table, shots, None, s.centre_aim_replays)
-        plans = [self._stress_test(table, replace(candidate, shot=shot), goal, random.Random(s.random_seed),
-                                   s.centre_aim_replays, retune=False) for shot in shots]
-
-        def smooth(i: int) -> float:
-            around = [plans[i].score] + [p.score for p in plans[max(0, i - 1): i + 2]]  # itself counts double
-            return sum(around) / len(around)
-
-        middle = min(range(len(shots)), key=lambda i: abs(s.centre_aim_offsets[i]))
-        best = max(range(len(shots)), key=lambda i: (smooth(i), -abs(i - middle)))
-        if smooth(best) <= smooth(middle):
-            return plan
-        return self._rescore(replace(plan, shot=shots[best], chance_of_potting=plans[best].chance_of_potting,
-                                     position_quality=plans[best].position_quality, score=plans[best].score),
-                             plan.two_ahead)
 
     def _same_in_any_order(self, table: TableState, plan: PlannedShot, goal: ShotGoal) -> bool:
         """Does the shot still do its job, and leave the cue ball about where planned, when the
