@@ -338,17 +338,18 @@ default (`--ball-set traditional` for the other). With the head camera the plann
 is told vision is about 0.5 mm off. `--no-sharp` goes back to the older eyes: looks from both
 ends of the table, positions from the boxes, about 2.5 mm off.
 
-**Leaving easy next shots.** With an arm that is a little off, 9-ball plans with
+**Leaving easy next shots.** With an arm that is a little off, 9-ball and 10-ball plan with
 `PlannerSettings.forgiving`: the chance of the next pot counts as much as the chance of this
 one, and each shot is judged by everywhere the cue ball may stop, not the one perfect spot.
+The best shots are then fine-tuned in speed and spin, and replayed a hundred times before one is chosen.
 `--no-forgiving` plays the plain planner. To compare planners, use the chance of clearing each
 rack instead of counting cleared racks, which moves by 3 or 4 in 60 on luck alone:
 
     uv run python -m mr147.pool.clear_chance --seed 300 --racks 60 --workers 4
     uv run python -m mr147.pool.clear_chance --seed 300 --racks 60 --workers 4 --no-forgiving
 
-It thinks for about 2 seconds a shot on one processor core (the first shot after the break can
-take up to 13). `physics/fast_loop.py` makes that possible: the simulator's own physics, in
+It thinks for about 12 seconds a shot on one processor core, or about 6 when it can use four
+(the plain planner: about 2). `physics/fast_loop.py` makes that possible: the simulator's own physics, in
 compiled code. The very first run after an install or update takes longer, while it compiles.
 
 **See what it was thinking.** Add `--show-plans outputs/plans.html` to either
