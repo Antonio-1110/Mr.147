@@ -71,6 +71,11 @@ def reader_crop_size(weights: str | Path) -> int:
     return int(_settings(weights).get("size", CROP_SIZE))
 
 
+def reader_net_size(weights: str | Path) -> int:
+    """Size the close-ups are enlarged to for the network (older readers: the close-up size itself)."""
+    return int(_settings(weights).get("net_size", reader_crop_size(weights)))
+
+
 def crop_ball(image: np.ndarray, box, pad: float = PAD, size: int = CROP_SIZE,
               shift: tuple[float, float] = (0.0, 0.0), scale: float = 1.0) -> np.ndarray:
     """Square crop centred on the box (edges repeated where it leaves the picture), resized."""
@@ -96,6 +101,7 @@ class BallReader:
         self.device = device
         self.blank = reader_blanks_surroundings(weights) if blank is None else blank
         self.size = reader_crop_size(weights)
+        self.net_size = reader_net_size(weights)
 
     def read(self, image: np.ndarray, boxes: list) -> list[dict[str, float]]:
         """For each box in the RGB image: ball name -> probability."""
@@ -105,7 +111,7 @@ class BallReader:
         crops = [crop_ball(bgr, b, size=self.size) for b in boxes]
         if self.blank:
             crops = [blank_surroundings(c) for c in crops]
-        results = self.model.predict(crops, imgsz=self.size, device=self.device, verbose=False)
+        results = self.model.predict(crops, imgsz=self.net_size, device=self.device, verbose=False)
         return [{self.names[i]: float(p) for i, p in enumerate(r.probs.data.tolist())} for r in results]
 
 
@@ -245,6 +251,9 @@ def train_main(argv: list[str] | None = None) -> None:
     ap.add_argument("--start-from", default="yolo11n-cls.pt")
     ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--batch", type=int, default=64)
+    ap.add_argument("--net-size", type=int, help="enlarge the close-ups to this for the network (default: no change). "
+                    "Same picture, but the network sees fine colour edges such as a thin stripe better")
+    ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", type=Path, help="where to save the reader (default: models/<game>-reader.pt)")
     a = ap.parse_args(argv)
@@ -253,8 +262,9 @@ def train_main(argv: list[str] | None = None) -> None:
     crops_file = a.data / "crops.json"
     crops = json.loads(crops_file.read_text()) if crops_file.exists() else {}
     size = int(crops.get("size", CROP_SIZE))
+    net_size = a.net_size or size
     model = YOLO(a.start_from)
-    model.train(data=str(a.data.resolve()), epochs=a.epochs, imgsz=size, batch=a.batch, device=device,
+    model.train(data=str(a.data.resolve()), epochs=a.epochs, imgsz=net_size, workers=a.workers, batch=a.batch, device=device,
                 project=str(Path("runs").resolve()), name=f"{a.game}-reader-{out.stem}" if a.out else f"{a.game}-reader", exist_ok=True,
                 deterministic=False, **reader_settings())
     best = Path(model.trainer.best)
@@ -262,5 +272,5 @@ def train_main(argv: list[str] | None = None) -> None:
     shutil.copy(best, out)
     # The reader must be used on the same kind of crop it learnt from.
     _settings_file(out).write_text(json.dumps({"blank_surroundings": bool(crops.get("blank_surroundings")),
-                                               "size": size, "crops": str(a.data)}))
+                                               "size": size, "net_size": net_size, "crops": str(a.data)}))
     print(f"\nbest reader: {out}   (scores in {best.parent.parent})")

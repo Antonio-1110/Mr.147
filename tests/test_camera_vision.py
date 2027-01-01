@@ -11,7 +11,7 @@ from mr147.simulated_hardware import open_table
 from mr147.snooker.balls import Colour
 from mr147.table_memory import TableMemory
 from mr147.vision import table as T
-from mr147.vision.camera_vision import CameraVision, choose_view, merge_frames
+from mr147.vision.camera_vision import is_leaning, CameraVision, choose_view, merge_frames
 from mr147.vision.locate import PinholeCamera, ball_position, refine_pose
 from mr147.vision.scene import CameraPose
 from mr147.vision.sim_camera import PerfectDetector, SimCamera
@@ -83,6 +83,19 @@ def test_better_view_merges_and_memory_accepts(table_and_vision):
     assert check.accepted and check.table is not None
 
 
+def test_it_leans_over_the_table_only_to_see_which_ball_it_is(table_and_vision):
+    table, vision = table_and_vision
+    ball = min(vision.observe().detections, key=lambda d: math.dist(d.position, (0.0, 0.0))).position
+    vision.request_better_view(ViewRequest(("did it drop?",), (ball,)))
+    assert not is_leaning(vision.camera_pose.pos, T.SNOOKER)
+    known = len(vision.last_look.frame.detections)
+    vision.request_better_view(ViewRequest(("which one is it?",), (ball,), unclear=(ball,)))
+    assert is_leaning(vision.camera_pose.pos, T.SNOOKER)
+    assert len(vision.last_look.frame.detections) >= known  # a near picture shows few balls; the others are still there
+    vision.request_better_view(ViewRequest(("which one is it?",), (ball,), unclear=(ball,)))
+    assert not is_leaning(vision.camera_pose.pos, T.SNOOKER)  # once is enough
+
+
 def test_merge_keeps_balls_the_new_camera_cannot_see():
     from mr147.interfaces.vision import Detection, DetectionFrame
 
@@ -118,3 +131,32 @@ def test_two_pockets_fix_the_pose_when_the_body_knows_height_and_roll():
     # The pockets-only fit (the old way) can't use just two.
     assert refine_pose(rough, boxes, body=None, min_landmarks=2).camera is rough
     assert refine_pose(rough, boxes).camera is rough  # default: 3 pockets wanted
+
+
+def test_one_ball_placed_badly_in_one_look_does_not_become_two():
+    from mr147.interfaces.vision import Detection, DetectionFrame
+
+    a, b = (PinholeCamera.looking_at((x, 1.2, 0.8), (0, 0, 0), 65, 1280, 720) for x in (-1.8, 1.8))
+    old = DetectionFrame((Detection("5", 0.735, 0.123, 0.95), Detection("3", 0.0, 0.0, 0.9), Detection("4", 0.0571, 0.0, 0.9)), game="pool")
+    new = DetectionFrame((Detection("5", 0.774, 0.100, 0.9), Detection("3", 0.0, 0.0, 0.9), Detection("4", 0.0571, 0.0, 0.9)), game="pool")
+    merged = merge_frames(old, a, new, b, T.POOL, times_seen=lambda xy: 2)
+    assert sorted(str(d.colour) for d in merged.detections) == ["3", "4", "5"]  # touching balls stay two
+
+
+def test_a_camera_place_that_does_not_fit_is_not_believed(table_and_vision, monkeypatch):
+    from dataclasses import replace
+
+    from mr147.vision import camera_vision
+
+    _, vision = table_and_vision
+    before = len(vision.observe().detections)
+    refine = camera_vision.refine_pose
+
+    def wrong(rough, *a, **k):
+        fit = refine(rough, *a, **k)
+        moved = replace(fit.camera, t=fit.camera.t + np.array([1.0, 0.0, 0.0]))
+        return replace(fit, camera=moved, pixel_error=3.0)
+
+    monkeypatch.setattr(camera_vision, "refine_pose", wrong)
+    frame = vision.request_better_view(ViewRequest(("look again",), ((0.0, 0.0),)))
+    assert len(frame.detections) >= before

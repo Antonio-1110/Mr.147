@@ -90,3 +90,15 @@ def test_a_black_ball_mirrors_the_blue_cloth_round_its_edge(renderer):
     blue = lambda img: float(img[ball][:, 2].astype(float).mean() - img[ball][:, 0].astype(float).mean())
     assert ball.sum() > 500
     assert blue(shiny) > blue(plain) + 8
+
+
+def test_real_tv_shades_only_change_modern_sets_and_never_which_look_a_ball_has():
+    from mr147.vision.pool_balls import more_like_real
+
+    rng = np.random.default_rng(0)
+    old = PoolBallStyle.random(rng, ball_set="traditional")
+    assert all(more_like_real(old, rng) is old for _ in range(10))
+    modern = PoolBallStyle.random(rng, ball_set="modern")
+    styles = [more_like_real(modern, rng) for _ in range(40)]
+    assert any(s.inner_ring for s in styles) and any(s is modern for s in styles)
+    assert all(s.looks == modern.looks for s in styles)

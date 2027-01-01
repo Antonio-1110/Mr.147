@@ -65,10 +65,13 @@ class ViewRequest:
 
     reasons:     human-readable list of what looks wrong
     look_closer: table positions worth a better look (e.g. where a ball vanished)
+    unclear:     balls that are there, but which one is the question (least sure first): worth
+                 a look from close by, where a look for a missing ball needs a wide view
     """
 
     reasons: tuple[str, ...]
     look_closer: tuple[Position, ...] = ()
+    unclear: tuple[Position, ...] = ()
     in_play: tuple[str, ...] | None = None  # balls still on the table, with repeats ("red" x7)
 
 

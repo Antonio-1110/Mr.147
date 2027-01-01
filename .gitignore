@@ -58,3 +58,4 @@ logs/
 
 # Check reports (mr147-locate-check)
 results/
+!models/pool-reader.json

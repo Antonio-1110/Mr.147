@@ -287,6 +287,26 @@ class _Candidate:
         return (1 - openness_weight) * self.position_quality + openness_weight * self.openness
 
 
+def _tune(physics: PhysicsSimulator, settings: PlannerSettings, table: TableState, pot: PotOption, shot: Shot) -> None:
+    """ShotPlanner._tune_aim on its own, for the simulator's helpers (see _tune_ahead)."""
+    planner = ShotPlanner.__new__(ShotPlanner)
+    planner.physics, planner.settings = physics, settings
+    planner._tune_aim(table, pot, shot)
+
+
+def _tune_and_spin(physics: PhysicsSimulator, settings: PlannerSettings, table: TableState, pot: PotOption, shot: Shot,
+                   heights: tuple[float, ...]) -> None:
+    """One pot and speed of ShotPlanner.best_next_shot, for the simulator's helpers."""
+    planner = ShotPlanner.__new__(ShotPlanner)
+    planner.physics, planner.settings = physics, settings
+    direction = planner._tune_aim(table, pot, shot)
+    for height in heights if direction is not None else ():
+        try:
+            physics.simulate(table, Shot(direction, shot.speed, height=height))
+        except ValueError:
+            pass
+
+
 class ShotPlanner:
     def __init__(self, physics: PhysicsSimulator, settings: PlannerSettings | None = None):
         self.physics = physics
@@ -371,6 +391,7 @@ class ShotPlanner:
             candidate = self._try_shot(table, pot, replace(plan.shot, direction_deg=direction), goal)
             if candidate is None:
                 continue
+            self._replay_ahead(table, [candidate.shot], None, s.confirm_replays)
             again = self._stress_test(table, candidate, goal, random.Random(s.random_seed), s.confirm_replays,
                                       retune=False)
             if again.score >= plan.score - 0.15:
@@ -444,7 +465,10 @@ class ShotPlanner:
         replays = 0 if s.trust_simulation else None
         # Re-tune each finalist's aim first, and judge (two ahead too) the re-tuned shot: that is
         # the shot played, and a slightly different direction can leave the cue ball elsewhere.
-        finalists_c = [self._retune(table, c, goal) for c in self._best_landings(table, candidates, goal)]
+        landings = self._best_landings(table, candidates, goal)
+        self._tune_ahead([(table, c.pot, c.shot) for c in landings])
+        finalists_c = [self._retune(table, c, goal) for c in landings]
+        self._replay_ahead(table, [c.shot for c in finalists_c], rng, s.stress_test_replays if replays is None else replays)
         tested = [(self._stress_test(table, c, goal, rng, replays, retune=False), c) for c in finalists_c]
         tested.sort(key=lambda pair: pair[0].score, reverse=True)
         two_ahead: dict[int, float] = {}  # id(candidate) -> its look-two-ahead value
@@ -452,6 +476,7 @@ class ShotPlanner:
         if self._looks_two_ahead(goal):
             look_at = s.trust_two_ahead_finalists if s.trust_simulation else s.two_ahead_finalists
             top = tested[: max(look_at, s.confirm_top)]
+            self._next_shots_ahead([(c.table_after, goal.next_goal(c.result, c.table_after)) for _, c in top])
             for _, c in top:
                 two_ahead[id(c)] = self._two_ahead(c, goal)
             if s.trust_simulation and all(two_ahead[id(c)] <= 0 for _, c in top):
@@ -468,6 +493,7 @@ class ShotPlanner:
             confirmed = tuple(sorted(finalists, key=lambda p: p.score, reverse=True))
             candidate_of = {id(p): c for p, (_, c) in zip(finalists, tested)}
         elif s.confirm_top and s.confirm_replays and s.stress_test_replays:
+            self._replay_ahead(table, [c.shot for _, c in to_confirm], rng, s.confirm_replays)
             tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays, retune=False), c)
                       for _, c in to_confirm]
             if s.no_real_next_shot_factor < 1.0:
@@ -640,6 +666,36 @@ class ShotPlanner:
                     best = max(best, chance * then)
         return best
 
+    def _next_shots_ahead(self, places: list[tuple[TableState, ShotGoal | None]]) -> None:
+        """Let the simulator's helpers work through best_next_shot() for these tables first."""
+        s, u = self.settings, self.settings.uncertainty
+        aims = []
+        for table, goal in places:
+            if goal is None:
+                continue
+            pots = pot_geometry.all_pot_options(table, goal.targets, self.physics.pockets, self.physics.table, self.windows)
+            for pot in pots[: s.two_ahead_pots]:
+                if pot_geometry.pot_option_chance(pot, table, self.physics.table, u.cue_arm.direction_deg, u.camera_error_m) > 0:
+                    aims += [(table, pot, Shot(pot.aim_direction_deg, speed)) for speed in s.two_ahead_speeds or s.speeds]
+        self.physics.work_ahead_running(
+            _tune_and_spin, [(s, *aim, s.two_ahead_heights or s.heights) for aim in aims])
+
+    def _replays(self, table: TableState, shot: Shot, rng: random.Random, n: int) -> list[tuple[TableState, Shot]]:
+        """`shot` played n times with today's error: (where the balls really were, what the arm really did)."""
+        u = self.settings.uncertainty
+        return [(u.add_camera_error(table, rng), u.cue_arm.add_to(shot, rng)) for _ in range(n)]
+
+    def _replay_ahead(self, table: TableState, shots: list[Shot], rng: random.Random | None, n: int) -> None:
+        """Let the simulator's helpers work through the replays of these shots first. rng: the one the
+        stress tests are going to use, one after the other (left as it is); None: a fresh one each."""
+        same_luck = random.Random()
+        if rng is not None:
+            same_luck.setstate(rng.getstate())
+        jobs = []
+        for shot in shots:
+            jobs += self._replays(table, shot, random.Random(self.settings.random_seed) if rng is None else same_luck, n)
+        self.physics.work_ahead(jobs)
+
     def _rescore(self, plan: "PlannedShot", two_ahead: float | None) -> "PlannedShot":
         """The score again, with the look-two-ahead value mixed into the position part."""
         if two_ahead is None:
@@ -678,9 +734,11 @@ class ShotPlanner:
         speeds = (0.5, 0.8, 1.2, 1.7, 2.4, 3.2) if wide else (0.5, 0.8, 1.2, 1.7)
         spots: list[tuple[float, Shot, ShotResult]] = []
         no_pot_spots: list[tuple[float, Shot, ShotResult]] = []
-        for k in range(directions):
-            for speed in speeds:
-                shot = Shot(360.0 / directions * k + 0.37, speed)  # off the exact axes: pooltool's solver can fail there
+        shots = [[Shot(360.0 / directions * k + 0.37, speed) for speed in speeds]  # off the exact axes: pooltool's solver can fail there
+                 for k in range(directions)]
+        self.physics.work_ahead([(table, shot) for group in shots for shot in group])
+        for group in shots:
+            for shot in group:
                 try:
                     result = self.physics.simulate(table, shot)
                 except ValueError:  # a rare numerical failure inside pooltool: skip this one
@@ -702,6 +760,9 @@ class ShotPlanner:
                 # The easiest pot is no use if it leaves nothing on the ball after: look two
                 # ahead from the best few spots, as for a pot.
                 look_at = s.trust_two_ahead_finalists if s.trust_simulation else s.two_ahead_finalists
+                self._next_shots_ahead([(r.final_table, goal) for _, _, r in spots[:look_at]])
+                if wide and not s.trust_simulation:
+                    self._replay_ahead(table, [sh for _, sh, _ in spots[:look_at]], None, PUSH_OUT_REPLAYS)
                 looked = [(self.best_next_shot(r.final_table, goal) * self._push_out_holds_up(table, sh, ease, goal), sh, r)
                           for ease, sh, r in spots[:look_at]]
                 best_ease, shot, result = max(looked, key=lambda spot: spot[0])
@@ -727,9 +788,9 @@ class ShotPlanner:
         s, cue = self.settings, self.physics.table.cue_ball
         if s.trust_simulation or not s.push_out_wide:
             return 1.0
-        rng, total = random.Random(s.random_seed), 0.0
-        for _ in range(PUSH_OUT_REPLAYS):
-            result = self.physics.simulate(s.uncertainty.add_camera_error(table, rng), s.uncertainty.cue_arm.add_to(shot, rng))
+        total = 0.0
+        for seen, played in self._replays(table, shot, random.Random(s.random_seed), PUSH_OUT_REPLAYS):
+            result = self.physics.simulate(seen, played)
             if cue in result.final_table.positions:
                 total += self._next_position(result.final_table, goal.targets)
         return min(1.0, total / PUSH_OUT_REPLAYS / ease)
@@ -746,6 +807,7 @@ class ShotPlanner:
         push = self.plan_push_out(table, goal)
         if push is None:
             return None
+        self._next_shots_ahead([(table, goal)])
         here = self.best_next_shot(table, goal)
         if here <= 0 and (self.settings.trust_simulation or self.settings.push_out_wide):
             # judged on the same scale as a rescue push out
@@ -788,35 +850,32 @@ class ShotPlanner:
 
     def _shots_that_pot(self, table: TableState, pots: list[PotOption], goal: ShotGoal) -> list[_Candidate]:
         s = self.settings
-        candidates = []
-        for pot in pots:
-            for speed in s.speeds:
-                direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
-                if direction is None:
-                    continue
-                for height in s.heights:
-                    for side in s.sides:
-                        shot = Shot(direction, speed, side=side, height=height)
-                        candidate = self._try_shot(table, pot, shot, goal)
-                        if candidate is not None:
-                            candidates.append(candidate)
-        return candidates
+        shots = self._aimed_shots(table, pots, s.speeds, s.heights, s.sides)
+        tried = (self._try_shot(table, pot, shot, goal) for pot, shot in shots)
+        return [candidate for candidate in tried if candidate is not None]
+
+    def _aimed_shots(self, table: TableState, pots: list[PotOption], speeds, heights, sides) -> list[tuple[PotOption, Shot]]:
+        """Every speed and spin for these pots, with the aim tuned (once per pot and speed)."""
+        aims = [(pot, Shot(pot.aim_direction_deg, speed)) for pot in pots for speed in speeds]
+        self._tune_ahead([(table, pot, shot) for pot, shot in aims])
+        shots = []
+        for pot, shot in aims:
+            direction = self._tune_aim(table, pot, shot)
+            if direction is not None:
+                shots += [(pot, Shot(direction, shot.speed, side=side, height=height)) for height in heights for side in sides]
+        self.physics.work_ahead([(table, shot) for _, shot in shots])
+        return shots
+
+    def _tune_ahead(self, aims: list[tuple[TableState, PotOption, Shot]]) -> None:
+        """Let the simulator's helpers (if it has any) work through these _tune_aim() calls first."""
+        self.physics.work_ahead_running(_tune, [(self.settings, *aim) for aim in aims])
 
     def _split_shots(self, table: TableState, pots: list[PotOption], goal: ShotGoal) -> list[_Candidate]:
         """Wider search on the best pots, keeping only shots whose cue ball goes into the cluster."""
         s = self.settings
-        splits = []
-        for pot in pots:
-            for speed in s.split_speeds:
-                direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
-                if direction is None:
-                    continue
-                for height in s.split_heights:
-                    for side in s.split_sides:
-                        candidate = self._try_shot(table, pot, Shot(direction, speed, side=side, height=height), goal)
-                        if candidate is not None and candidate.splits:
-                            splits.append(candidate)
-        return splits
+        shots = self._aimed_shots(table, pots, s.split_speeds, s.split_heights, s.split_sides)
+        tried = (self._try_shot(table, pot, shot, goal) for pot, shot in shots)
+        return [candidate for candidate in tried if candidate is not None and candidate.splits]
 
     def _tied_up_balls(self, table: TableState, goal: ShotGoal) -> frozenset[str]:
         """Balls still to clear that are touching (or nearly touching) another ball."""
@@ -944,6 +1003,7 @@ class ShotPlanner:
         value = {id(c): c.position_value(self._openness_weight) * self._quick_chance(table, c.pot) for c in shortlist}
         shortlist = sorted(shortlist, key=lambda c: value[id(c)], reverse=True)[: s.landing_shortlist]
         # The same errors for every shot, so that luck doesn't decide between them.
+        self._replay_ahead(table, [c.shot for c in shortlist], None, s.landing_replays)
         landed = [(self._stress_test(table, c, goal, random.Random(s.random_seed), s.landing_replays, retune=False).score, c)
                   for c in shortlist]
         landed.sort(key=lambda pair: pair[0], reverse=True)
@@ -981,9 +1041,7 @@ class ShotPlanner:
         openness_when_in: list[float] = []
         continues = 0
         landings: list[tuple[Position, bool]] = []
-        for _ in range(replays):
-            table_as_seen = s.uncertainty.add_camera_error(table, rng)
-            shot_as_played = s.uncertainty.cue_arm.add_to(candidate.shot, rng)
+        for table_as_seen, shot_as_played in self._replays(table, candidate.shot, rng, replays):
             result = self.physics.simulate(table_as_seen, shot_as_played)
             did_its_job = (goal.is_success(result, candidate.pot.pocket)
                            and goal.as_called(result, candidate.pot.potted_ball, candidate.pot.pocket))

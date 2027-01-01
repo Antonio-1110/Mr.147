@@ -65,7 +65,7 @@ function verdict(s) {  // {good, text}
 // Walking between spots is drawn, not simulated: the swing itself is the simulator's own joint angles.
 const PHASES = [["look", "Look"], ["choose", "Choose"], ["aim", "Aim"], ["shoot", "Shoot"], ["result", "Result"]];
 const ROBOT = DATA.robot, FPS = DATA.fps || 30;
-const LOOK = 1.4, THINK = 4.4, SETTLE = 1.2, WALK = 1.5 /* m/s */, RESULT = 3.2;
+const LOOK = 1.4, THINK = 4.4, SETTLE = 0.9, STAND_UP = 0.7, LEAN = 1.5 /* down, look, up */, WALK = 1.7 /* m/s */, RESULT = 3.2;
 const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); }, between = (t, a, b) => Math.max(0, Math.min(1, (t - a) / Math.max(1e-9, b - a)));
 const mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
 const mixAngle = (a, b, u) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * u;
@@ -89,7 +89,7 @@ function walk(from, to) { // the way round the table from one spot to another
   pts.push(to.slice(0, 2));
   const far = [0]; for (let i = 1; i < pts.length; i++) far.push(far[i-1] + Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]));
   const total = far[far.length - 1];
-  return {seconds: total < 0.02 ? 0 : 0.4 + total / WALK, at(u) {
+  return {seconds: total < 0.02 ? 0 : 0.3 + total / WALK, at(u) {
     const m = ease(u) * total; let i = 1; while (i < far.length - 1 && far[i] < m) i++;
     const p = mix(pts[i-1], pts[i], (m - far[i-1]) / Math.max(1e-9, far[i] - far[i-1]));
     const facing = Math.atan2(-p[1], -p[0]);  // it rolls sideways, keeping its eyes on the table
@@ -99,6 +99,14 @@ const STAND = ROBOT && ROBOT.carry, outside = ([x, y], aim) => { const p = pathP
 function tilted(angles, tilt) { const a = angles.slice(); a[ROBOT.neck[1]] = tilt; return a; }
 let here = [-PX, -0.3, 0];  // where the robot ended the last shot
 const ended = s => Object.assign(s.act.play.slice(), s.body && s.body.reached ? {angles: s.body.angles[s.body.angles.length - 1], extension: s.body.extension} : {});
+const overTable = p => Math.abs(p.eye[0]) < T.length/2 + 190 && Math.abs(p.eye[1]) < T.width/2 + 190;
+const leanedOver = p => p.why === "closer look" && overTable(p);
+function leanStops(s) { // where it bent over the table to look at a ball it wasn't sure of: base at the rail, facing in
+  return !ROBOT.lean ? [] : s.pictures.filter(leanedOver).map(p => {
+    const [x, y] = pathPoint(onPath([p.eye[0] / 1000, p.eye[1] / 1000])), side = Math.abs(y) >= PY - 0.001, IN = 0.21;
+    return side ? [x, y - Math.sign(y) * IN, y > 0 ? -Math.PI / 2 : Math.PI / 2] : [x - Math.sign(x) * IN, y, x > 0 ? Math.PI : 0];
+  });
+}
 function prepare(s) {  // when everything in this step happens
   const think = s.waiting ? 0 : s.plan && s.plan.options && s.plan.options.length ? THINK : 2;
   if (ROBOT) {
@@ -109,8 +117,13 @@ function prepare(s) {  // when everything in this step happens
     if (b && b.reached) play = [b.base[0], b.base[1], b.base[2] * Math.PI / 180];
     else { const a = b ? b.axis : [1, 0], t = b ? b.tip : [cue[0] / 1000, cue[1] / 1000]; play = outside([t[0] - 1.6 * a[0], t[1] - 1.6 * a[1]]); play[2] = Math.atan2(t[1] - play[1], t[0] - play[0]); }
     if (!s.from) s.from = here;
-    const way1 = walk(s.from, lookAt), way2 = walk(lookAt, play), d = s.act = {from: s.from, fromAngles: s.from.angles, fromTube: s.from.extension || 0, t0: s.from.angles ? 0.9 : 0, way1, lookAt, way2, play};
-    d.t1 = d.t0 + way1.seconds; d.think = d.t1 + LOOK; d.t2 = d.think + think; d.t3 = d.t2 + way2.seconds; d.t4 = d.t3 + SETTLE;
+    const way1 = walk(s.from, lookAt), d = s.act = {from: s.from, fromAngles: s.from.angles, fromTube: s.from.extension || 0, t0: s.from.angles ? STAND_UP : 0, way1, lookAt, play, leans: []};
+    d.t1 = d.t0 + way1.seconds; d.think = d.t1 + LOOK; d.thinkAt = lookAt;
+    for (const base of leanStops(s)) {
+      const way = walk(d.thinkAt, base), from = d.think, there = from + way.seconds;
+      d.leans.push({way, base, from, there}); d.think = there + LEAN; d.thinkAt = base;
+    }
+    const way2 = d.way2 = walk(d.thinkAt, play); d.t2 = d.think + think; d.t3 = d.t2 + way2.seconds; d.t4 = d.t3 + SETTLE;
     s.strike = d.t4 + (b && b.reached ? b.contact : 0.95);
     if (!s.waiting) { here = ended(s); }
     s.starts = [0, d.think, d.t2, d.t4 + (b && b.reached ? Math.max(0, b.contact - 0.7) : 0.3)];
@@ -123,7 +136,13 @@ function robotAt(s, t) {
   const d = s.act, b = s.body, up = tilted(STAND, 0.62);
   if (t < d.t0) return {base: d.from, angles: mix(d.fromAngles, up, ease(t / d.t0)), extension: d.fromTube * (1 - ease(t / d.t0))};
   if (t < d.t1) return {base: d.way1.at((t - d.t0) / d.way1.seconds), angles: up};
-  if (t < d.t2) { const a = tilted(STAND, 0.62 + 0.05 * Math.sin((t - d.t1) * 1.3)); a[ROBOT.neck[0]] = 0.4 * Math.sin((t - d.t1) * 1.7) * ease(between(t, d.t1, d.t1 + 0.6)) * (1 - ease(between(t, d.t2 - 0.6, d.t2))); return {base: d.lookAt, angles: s.waiting && t >= d.think ? up : a}; }  // its eyes go over the table
+  for (const l of d.leans) if (t >= l.from && t < l.there + LEAN) {
+    if (t < l.there) return {base: l.way.at((t - l.from) / l.way.seconds), angles: up};
+    const u = t - l.there;
+    return {base: l.base, angles: mix(up, tilted(ROBOT.lean, 0.55), ease(Math.min(u, LEAN - u) / 0.5))};
+  }
+  const first = d.leans.length && t < d.leans[0].from, t1 = first || !d.leans.length ? d.t1 : d.think, t2 = first ? d.leans[0].from : d.t2;  // standing: before leaning over, or after
+  if (t < d.t2) { const a = tilted(STAND, 0.62 + 0.05 * Math.sin((t - t1) * 1.3)); a[ROBOT.neck[0]] = 0.4 * Math.sin((t - t1) * 1.7) * ease(between(t, t1, t1 + 0.6)) * (1 - ease(between(t, t2 - 0.6, t2))); return {base: t < d.think ? d.lookAt : d.thinkAt, angles: s.waiting && t >= d.think ? up : a}; }  // its eyes go over the table
   if (t < d.t3) return {base: d.way2.at((t - d.t2) / d.way2.seconds), angles: up};
   if (!b || !b.reached) return {base: d.play, angles: up};
   const extension = (b.extension || 0) * ease((t - d.t3) / SETTLE);  // the tube goes on as it gets down
@@ -301,7 +320,7 @@ function showPhoto(s, at) {
   const want = photo && s.pictures.includes(photo) ? photo : lookNow(s, at), cv = $("photo"), looks = $("looks"), c = sized(cv); looks.replaceChildren();
   if (!want) { $("photonote").textContent = "This run used the simple camera, which takes no pictures."; return; }
   const kinds = {};
-  if (s.pictures.length > 1) s.pictures.forEach(p => { const n = kinds[p.why] = (kinds[p.why] || 0) + 1, b = make("button", "", (WHERE[p.why] || p.why) + (n > 1 ? " " + n : "")); b.setAttribute("aria-pressed", p === want); b.addEventListener("click", () => { photo = p; showPhoto(s, at); }); looks.append(b); });
+  if (s.pictures.length > 1) s.pictures.forEach(p => { const kind = leanedOver(p) ? "Leaning over" : WHERE[p.why] || p.why, n = kinds[kind] = (kinds[kind] || 0) + 1, b = make("button", "", kind + (n > 1 ? " " + n : "")); b.setAttribute("aria-pressed", p === want); b.addEventListener("click", () => { photo = p; showPhoto(s, at); }); looks.append(b); });
   const balls = want.boxes.filter(b => b[0] !== "pocket").length, pockets = want.boxes.length - balls;
   $("photonote").textContent = `From ${want.eye_height.toFixed(2)} m above the floor. It found ${balls} ball${balls === 1 ? "" : "s"} and ${pockets} pocket${pockets === 1 ? "" : "s"}.`;
   let img = imgs.get(want.jpg); if (!img) { img = new Image(); img.src = "data:image/jpeg;base64," + want.jpg; imgs.set(want.jpg, img); if (imgs.size > 60) imgs.delete(imgs.keys().next().value); }

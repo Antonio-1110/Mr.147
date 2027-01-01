@@ -21,7 +21,7 @@ detector learns the plan rather than one maker's exact colours.
 from __future__ import annotations
 
 import colorsys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -99,6 +99,7 @@ class PoolBallStyle:
     # is about 0.4 of the ball's width across, which is ~0.13 here.
     circle_r: float = 0.13
     circle_ring: bool = False  # a thin coloured ring round the number circle
+    inner_ring: bool = False  # a black ring inside the number circle (TV sets, Tony's hall)
     font: int = cv2.FONT_HERSHEY_DUPLEX
     font_scale: float = 1.0
     thickness: int = 2
@@ -147,6 +148,25 @@ class PoolBallStyle:
 
 CLASSIC = PoolBallStyle()
 
+# Shades of a real TV-style set (Tony's hall), read off photos of it.
+TV_SHADES = {1: (1.00, 0.66, 0.05), 2: (0.03, 0.25, 0.85), 3: (0.85, 0.05, 0.12), 4: (1.00, 0.42, 0.48),
+             5: (0.47, 0.32, 0.75), 6: (0.08, 0.62, 0.45), 7: (0.82, 0.42, 0.14)}
+
+
+def more_like_real(style: PoolBallStyle, rng: np.random.Generator) -> PoolBallStyle:
+    """For training close-ups: half the modern sets get a real TV set's shades, black rings round
+    the numbers and black dots on the cue ball. (The simulated games keep PoolBallStyle.random.)"""
+    if style.ball_set != "modern" or rng.random() < 0.5:
+        return style
+    colours = dict(style.colours)
+    for n, rgb in TV_SHADES.items():
+        h, s, v = colorsys.rgb_to_hsv(*rgb)
+        colours[n] = colorsys.hsv_to_rgb((h + rng.normal(0, 0.01)) % 1.0, float(np.clip(s * rng.uniform(0.9, 1.1), 0, 1)),
+                                         float(np.clip(v * rng.uniform(0.9, 1.08), 0, 1)))
+    dots = rng.random() < 0.6
+    return replace(style, colours=colours, inner_ring=bool(rng.random() < 0.7), circle_ring=False,
+                   cue="dots" if dots else style.cue, cue_mark=(0.05, 0.05, 0.05) if dots else style.cue_mark)
+
 
 def pool_ball_image(num: int, style: PoolBallStyle = CLASSIC, w: int = 512, h: int = 256) -> np.ndarray:
     """Wrap-around picture (RGB uint8) of one ball: u around the equator, v pole to pole."""
@@ -171,6 +191,8 @@ def pool_ball_image(num: int, style: PoolBallStyle = CLASSIC, w: int = 512, h: i
         if style.circle_ring:
             cv2.circle(img, (cu, h // 2), r + 3, (np.array(col) * 0.6).astype(int).tolist(), -1, cv2.LINE_AA)
         cv2.circle(img, (cu, h // 2), r, white.tolist(), -1, cv2.LINE_AA)
+        if style.inner_ring:
+            cv2.circle(img, (cu, h // 2), int(r * 0.85), (20, 20, 20), 2, cv2.LINE_AA)
         (tw, th), _ = cv2.getTextSize(text, style.font, base_scale, style.thickness)
         cv2.putText(img, text, (cu - tw // 2, h // 2 + th // 2), style.font, base_scale,
                     (20, 20, 20), style.thickness, cv2.LINE_AA)

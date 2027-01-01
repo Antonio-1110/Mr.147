@@ -266,11 +266,14 @@ class BreakPlanner:
         keeps = 0
         leaves = 0
         dropped = 0
+        tries = []
         for rack in racks:
-            table = rack.with_ball_at("white", cue_ball)
             played = shot
             if self.cue_arm is not None:
                 played = self.cue_arm.add_to(shot, getattr(self, "_arm_rng", random.Random(0)))
+            tries.append((rack.with_ball_at("white", cue_ball), played))
+        self.physics.work_ahead(tries)
+        for table, played in tries:
             result = self.physics.simulate(table, played)
             game = _new_game(self.game)
             game.play(outcome_of(result))

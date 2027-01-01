@@ -55,7 +55,7 @@ def _call_for(result: ShotResult, pocket: int | None) -> tuple[int | None, int |
 
 def _legal_first_balls(game: PoolGame) -> frozenset[int]:
     if isinstance(game, NineBallGame):
-        return frozenset({game.ball_on()})
+        return frozenset({game.ball_on()} if game.on_table else ())  # none: a misread ball was counted as gone
     return game.legal_first_balls()
 
 
@@ -112,7 +112,7 @@ def _goal(game: PoolGame, combinations: bool = False, in_order: bool = False) ->
 
     def next_goal(result: ShotResult, table_after: TableState) -> ShotGoal | None:
         after = game_after(result, None)
-        if after.is_over or after.shooter != shooter:
+        if after.is_over or after.shooter != shooter or not after.on_table:
             return None
         return _goal(after, combinations, in_order)
 

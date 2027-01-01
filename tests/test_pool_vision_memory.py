@@ -195,3 +195,199 @@ def test_nine_ball_never_reads_the_8_as_a_14():
     assert named[0].confidence == pytest.approx(0.95)
     unseen = name_balls([(0.0, 0.0, {"14": 0.9})], "pool", left, nine_ball)[0]
     assert unseen.colour in left and unseen.confidence < 0.1  # no idea which: memory asks for another look
+
+
+# ---------------------------------------------------------------- balls hidden in the rack, balls that didn't move
+
+
+def test_a_ball_hidden_in_the_9_ball_rack_is_not_written_off():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    memory = TableMemory(balls=NINE_BALL_BALLS)
+    rack = [("white", -0.6, 0.0)] + [(str(n), 0.6 + 0.06 * n, 0.0) for n in range(1, 8)]  # 8 and 9 out of sight
+    check = memory.first_look(pool_frame(*rack), racked=True)
+    assert check.accepted and not check.potted
+    assert sorted(memory.in_play()) == [*"123456789", "white"]
+    after_break = pool_frame(("white", 0.0, 0.0), *((str(n), -1.0 + 0.2 * n, 0.3) for n in (1, 2, 3, 4, 5, 6, 8, 9)))
+    check = memory.after_shot(after_break, planned_pots=None)
+    assert check.accepted and check.potted == Counter({"7": 1})
+    assert sorted(memory.in_play()) == [*"12345689", "white"]
+
+
+def reading(x, y, **scores):
+    ranked = tuple(sorted(((n[1:], v) for n, v in scores.items()), key=lambda kv: -kv[1]))
+    return Detection(ranked[0][0], x, y, ranked[0][1], ranked)
+
+
+def test_a_ball_that_lies_still_keeps_what_was_read_before():
+    from mr147.vision.camera_vision import BallHistory, name_balls
+
+    history = BallHistory(not_moved=0.015)
+    history.new_turn(DetectionFrame((reading(0.5, 0.2, _7=0.95, _1=0.04),)))
+    blurred = {"1": 0.5, "7": 0.3}
+    still, = name_balls([(0.503, 0.2, blurred)], "pool", history=history)
+    assert still.colour == "7" and still.confidence > 0.8
+    assert dict(still.alternatives) == blurred  # only what this picture says, so nothing is counted twice
+    moved, = name_balls([(0.55, 0.2, blurred)], "pool", history=history)
+    assert moved.colour == "1" and moved.confidence == 0.5
+
+
+def test_a_clear_new_answer_beats_the_history():
+    from mr147.vision.camera_vision import BallHistory, name_balls
+
+    history = BallHistory(not_moved=0.015)
+    history.new_turn(DetectionFrame((reading(0.5, 0.2, _7=0.97),)))
+    other, = name_balls([(0.5, 0.2, {"3": 0.99})], "pool", history=history)
+    assert other.colour == "3"
+
+
+def test_repeating_a_weak_guess_does_not_make_it_sure():
+    from mr147.vision.camera_vision import BallHistory, name_balls
+
+    history = BallHistory(not_moved=0.015)
+    for _ in range(10):
+        history.new_turn(DetectionFrame((reading(0.5, 0.2, _3=0.5, _4=0.5),)))
+    ball, = name_balls([(0.5, 0.2, {"3": 0.5, "4": 0.5})], "pool", history=history)
+    assert ball.confidence < 0.55
+
+
+def test_hidden_places_are_out_of_the_picture_or_behind_a_ball():
+    from mr147.vision.camera_vision import Look
+    from mr147.vision.locate import PoseFit
+
+    cam = PinholeCamera.looking_at((-1.72, -0.25, 0.8), (0.25, 0, 0), 65, 1280, 720)
+    vision = CameraVision(camera=None, detector=None, spec=T.POOL)
+    frame = pool_frame(("white", 0.0, 0.0))
+    look = Look(None, [], PoseFit(cam, 4, 0.5, {}), frame, pinned=True)
+    vision.last_look, vision.looks = look, [look]
+    hidden = vision.hidden_places(looks_needed=1)
+    assert any(x < -1.0 and y > 0.4 for x, y in hidden)  # the corner beside the robot
+    assert not any(x > 0.5 and abs(y) > 0.4 for x, y in hidden)  # the far corners are in plain view
+    # One look isn't enough to call a ball gone: the finder can miss it.
+    assert any(x > 0.5 and abs(y) > 0.4 for x, y in vision.hidden_places())
+
+
+def test_after_the_break_the_robot_looks_where_a_missing_ball_could_hide():
+    from mr147.pool.robot import PoolRobot
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    asked = []
+
+    class Eyes:
+        def hidden_places(self):
+            return ((-1.1, 0.5),)
+
+        def request_better_view(self, request):
+            asked.append(request)
+            return pool_frame(*((str(d.colour), *d.position) for d in everything.detections))
+
+    robot = PoolRobot.__new__(PoolRobot)
+    robot.vision, robot.memory = Eyes(), TableMemory(balls=NINE_BALL_BALLS)
+    everything = pool_frame(("white", -0.6, 0.0), *((str(n), -1.0 + 0.2 * n, 0.3) for n in range(1, 10)))
+    robot.memory.first_look(everything)
+    robot.looks_for_vanished = 2
+    assert robot._check_what_vanished(everything) is everything and not asked
+    without_4 = DetectionFrame(tuple(d for d in everything.detections if d.colour != "4"), game="pool")
+    found = robot._check_what_vanished(without_4)
+    assert {str(d.colour) for d in found.detections} >= {"4"}
+    assert len(asked) == 1 and asked[0].look_closer == ((-1.1, 0.5),)  # found: no second extra look
+
+
+def test_a_ball_wrongly_counted_as_potted_comes_back_when_the_picture_is_sure():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    def after(score):
+        memory = TableMemory(balls=NINE_BALL_BALLS)
+        places = {str(n): (-1.0 + 0.2 * n, 0.3) for n in range(1, 10)} | {"white": (0.0, 0.0)}
+        frame = pool_frame(*((n, *p) for n, p in places.items()))
+        memory.first_look(frame, racked=True)
+        without_6 = DetectionFrame(tuple(d for d in frame.detections if d.colour != "6"), game="pool")
+        assert memory.after_shot(without_6, planned_pots=None).potted == Counter({"6": 1})
+        # The 6 was only out of sight. Vision marks it down (0.05) because memory says it is gone.
+        six = Detection("6", *places["6"], 0.05 * score, (("6", score),))
+        seen = DetectionFrame((*(d for d in without_6.detections if d.colour != "1"), six), game="pool")
+        return memory, memory.after_shot(seen, planned_pots=["1"])
+
+    memory, check = after(0.98)
+    assert check.accepted and check.potted == Counter({"1": 1}) and check.came_back == Counter({"6": 1})
+    assert memory.number_potted("6") == 0 and "6" in memory.in_play()
+    _, check = after(0.6)  # may be another ball misread: look again
+    assert not check.accepted
+
+
+def test_a_ball_that_lies_still_can_be_given_its_right_name_later():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    memory = TableMemory(balls=NINE_BALL_BALLS)
+    places = {str(n): (-1.0 + 0.2 * n, 0.3) for n in range(1, 10)} | {"white": (0.0, 0.0)}
+    memory.first_look(pool_frame(*((n, *p) for n, p in places.items())), racked=True)
+    after_break = {n: p for n, p in places.items() if n != "7"}  # really the 4 went, and this "4" is the 7
+    assert memory.after_shot(pool_frame(*((n, *p) for n, p in after_break.items())), planned_pots=None).accepted
+
+    def look(score, moved=0.0):
+        rest = [d for d in pool_frame(*((n, *p) for n, p in after_break.items())).detections if d.colour not in "14"]
+        x, y = places["4"]
+        return DetectionFrame((*rest, Detection("7", x + moved, y, 0.05 * score, (("7", score),))), game="pool")
+
+    assert not memory.after_shot(look(0.4), planned_pots=["1"]).accepted  # not sure enough
+    assert not memory.after_shot(look(0.8, moved=0.1), planned_pots=["1"]).accepted  # another place
+    check = memory.after_shot(look(0.8), planned_pots=["1"])
+    assert check.accepted and check.potted == Counter({"1": 1})
+    assert check.came_back == Counter({"7": 1}) and check.never_there == Counter({"4": 1})
+    assert "7" in memory.in_play() and "4" not in memory.in_play() and memory.number_potted("4") == 1
+
+
+def test_one_picture_that_misses_a_ball_does_not_undo_two_that_showed_it():
+    cam = PinholeCamera.looking_at((-1.72, -0.25, 0.8), (0.25, 0, 0), 65, 1280, 720)
+    old, new = pool_frame(("white", 0.0, 0.0), ("8", 0.4, 0.2)), pool_frame(("white", 0.0, 0.0))
+
+    def names(times):
+        return {str(d.colour) for d in merge_frames(old, cam, new, cam, T.POOL, times_seen=lambda xy: times).detections}
+
+    assert names(1) == {"white"} and names(2) == {"white", "8"}
+
+
+def test_closer_look_shows_pockets_and_does_not_repeat_itself():
+    from mr147.vision.camera_vision import choose_view
+
+    target = (-1.2, 0.58)  # beside a corner pocket
+    pose = choose_view([target], [target], T.POOL)
+    cam = PinholeCamera.from_pose(pose, 1280, 720)
+    assert cam.sees((*target, 0.03))
+    assert sum(cam.sees((x, y, 0.0)) for x, y, _ in T.POOL.pockets) >= 3
+    again = choose_view([target], [target], T.POOL, stood=[np.array(pose.pos)])
+    assert np.linalg.norm(np.array(again.pos) - pose.pos) > 0.5
+
+
+def test_an_unclear_ball_makes_the_robot_lean_over_the_table():
+    from dataclasses import replace
+
+    from mr147.vision.camera_vision import VisionSettings, choose_view, is_leaning
+
+    ball, others = (0.3, 0.1), [(0.9, 0.4), (-0.4, -0.3), (0.1, -0.35), (0.6, -0.1)]
+    pose = choose_view([ball], [ball, *others], T.POOL, which_ball=True)
+    upright = choose_view([ball], [ball, *others], T.POOL, replace(VisionSettings(), lean_over=False))
+    assert is_leaning(pose.pos, T.POOL) and not is_leaning(upright.pos, T.POOL)
+    big, small = (PinholeCamera.from_pose(p, 1280, 720).ball_box(*ball, T.POOL.ball_r) for p in (pose, upright))
+    assert big[2] - big[0] > 1.4 * (small[2] - small[0])  # the ball really is bigger in the picture
+
+
+def test_a_picture_from_an_unsure_spot_still_helps_to_name_the_balls():
+    from mr147.vision.camera_vision import read_again
+
+    known = DetectionFrame((Detection("3", 0.0, 0.0, 0.5, (("3", 0.5), ("7", 0.45))),
+                            Detection("5", 0.5, 0.0, 0.9, (("5", 0.9),))), game="pool")
+    # A few centimetres off, and marked down for it, but it clearly shows a 7.
+    new = DetectionFrame((Detection("7", 0.03, 0.02, 0.6, (("7", 0.6),)),), game="pool")
+    frame = read_again(known, new, T.POOL)
+    assert [str(d.colour) for d in frame.detections] == ["7", "5"]
+    assert [d.position for d in frame.detections] == [(0.0, 0.0), (0.5, 0.0)]
+
+
+def test_memory_says_which_balls_are_unclear():
+    from mr147.table_memory import NINE_BALL_BALLS
+
+    memory = TableMemory(balls=NINE_BALL_BALLS)
+    check = memory.first_look(DetectionFrame((Detection("white", -0.5, 0.0, 0.9), Detection("7", 0.2, 0.1, 0.4),
+                                              Detection("3", 0.6, 0.1, 0.2), Detection("5", 0.9, 0.1, 0.9)), game="pool"))
+    assert check.view_request.unclear == ((0.6, 0.1), (0.2, 0.1))

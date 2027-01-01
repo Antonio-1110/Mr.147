@@ -132,7 +132,8 @@ def drawing_of(body: RobotBody) -> dict:
             parent=joint.find("parent").get("link"), xyz=numbers(origin, "xyz"), rpy=numbers(origin, "rpy"),
             axis=numbers(joint.find("axis"), "xyz") if joint.find("axis") is not None else None,
             joint=body.joints.index(name) if name in body.joints else None)
-    return {"links": list(links.values()), "carry": _round(carrying_pose(body)), "rail_width": RAIL_WIDTH,
+    return {"links": list(links.values()), "carry": _round(carrying_pose(body)), "lean": _round(leaning_pose(body)),
+            "rail_width": RAIL_WIDTH,
             "cloth_height": body.table.cloth_height, "cue_butt": body.description.cue_butt, "neck": [body.joints.index(n) for n in body.description.neck]}
 
 
@@ -148,6 +149,23 @@ def carrying_pose(body: RobotBody) -> np.ndarray:
         if angles is not None:
             return angles
     raise ValueError("this robot can't hold the cue upright")
+
+
+def leaning_pose(body: RobotBody, bend_deg: float = 40.0) -> np.ndarray:
+    """Standing at the rail, bent over the table for a closer look, the cue still upright at its side."""
+    table = body.table
+    x = -(table.length / 2 + RAIL_WIDTH + body.description.base_radius + 0.02)
+    body.place((x, 0.0, 0.0))
+    start = np.zeros(body.model.nq)
+    for joint, angle in {"waist_pitch_joint": math.radians(bend_deg), "right_elbow_joint": -1.4, "right_forearm_roll_joint": -1.5,
+                         "left_shoulder_pitch_joint": 0.5, "left_shoulder_roll_joint": 0.15, "left_elbow_joint": -0.6}.items():
+        start[body.joints.index(joint)] = angle
+    for ahead, aside, high in ((0.2, -0.4, 2.0), (0.1, -0.5, 2.0), (0.2, -0.5, 1.8), (0.1, -0.5, 2.2)):
+        angles = body.solve(start, body.description.grip_arm, iterations=200,
+                            grip=(np.array([x + ahead, aside, high]), np.array([0.0, 0.0, 1.0])))
+        if angles is not None and body.collision(angles) is None:
+            return angles
+    raise ValueError("this robot can't bend over the table with the cue in its hand")
 
 
 def _round(values, digits: int = 4) -> list[float]:
