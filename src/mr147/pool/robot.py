@@ -29,7 +29,7 @@ from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
 from mr147.pool.shot_goals import eight_ball_goal, eight_ball_goals_by_group, nine_ball_goal, ten_ball_goal
-from mr147.pool.table import HEAD_SPOT, Position, respot_position
+from mr147.pool.table import HEAD_SPOT, Position, distance, respot_position
 from mr147.pool.ten_ball import TenBallGame
 from mr147.shot_planner import ShotPlanner
 from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, TEN_BALL_BALLS, FrameCheck, TableMemory
@@ -70,6 +70,7 @@ class PoolRobot:
         keep_going_after_break: bool = False,
         push_out_if_better_by: float | None = 0.1,
         in_order: bool = False,
+        re_aim_break: bool = False,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -94,6 +95,8 @@ class PoolRobot:
         self.push_out_if_better_by = push_out_if_better_by
         # 9-ball and 10-ball: run every ball in order (only the ball on may drop; the 9 or 10 last).
         self.in_order = in_order
+        # After placing the cue ball for the break, look where it really lies and aim from there.
+        self.re_aim_break = re_aim_break
         self._hand_in_kitchen = False
         self.memory = TableMemory(balls={"nine": NINE_BALL_BALLS, "ten": TEN_BALL_BALLS}.get(game, POOL_BALLS))
         self.game = GAMES[game][0]()
@@ -112,6 +115,8 @@ class PoolRobot:
             *plan.cue_ball, plan.shot.speed, 100 * plan.keeps_table, 100 * plan.leaves_a_shot,
         )
         self.hand.place_ball("white", plan.cue_ball)
+        if self.re_aim_break:
+            plan = self._re_aim(plan)
         self.cue_arm.play(plan.shot)
         note = self._after_shot(first_ball_hit=None, aimed_pocket=None, is_break=True)
         scratched = "white" not in self.memory.table.positions
@@ -128,6 +133,22 @@ class PoolRobot:
                            break_result, balls_on_break, list(self.shot_list))
         log.info("run over: %d balls in %d shots (%s)", report.balls_potted, report.shots, report.note)
         return report
+
+    def _re_aim(self, plan):
+        """The planned break, aimed again at the head ball from where the cue ball is seen to lie."""
+        head_ball = self.break_planner.head_ball
+        look_down = getattr(self.vision, "look_while_getting_down", None)
+        if look_down is not None:
+            frame = look_down(plan.cue_ball, plan.shot.direction_deg)
+        else:
+            frame = self.vision.request_better_view(
+                ViewRequest(("lining up the break",), (plan.cue_ball, head_ball), tuple(self.memory.in_play() or ())))
+
+        def seen(name: str, expected: Position) -> Position:
+            near = [d.position for d in frame.detections if str(d.colour) == name and distance(d.position, expected) < 0.03]
+            return min(near, key=lambda p: distance(p, expected), default=expected)
+
+        return self.break_planner.aim_again(plan, seen("white", plan.cue_ball), seen("1", head_ball))
 
     def _carry_on_after_break(self, scratched: bool) -> None:
         """Forget the break's foul or miss: the robot plays on, and may push out as after a legal break."""

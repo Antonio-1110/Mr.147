@@ -34,7 +34,7 @@ from pathlib import Path
 from mr147.physics import PhysicsSimulator
 from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import GAMES as RULES
-from mr147.pool.break_shot import BreakPlanner, BreakSettings
+from mr147.pool.break_shot import TEMPLATE_GAP, BreakPlanner, BreakSettings
 from mr147.pool.chinese_eight_ball import BREAK_POINTS_NEEDED, break_points
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
@@ -128,13 +128,21 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--side-rail-break", action="store_true",
                         help="break from beside a long rail to drop the wing ball (drops a ball about half "
                              "the time on a hand rack; the default centre break about 64%%)")
+    parser.add_argument("--middle-pocket-break", action="store_true",
+                        help="9-ball: rack with the 9 on the foot spot and break from the side to send the 1 into the "
+                             "middle pocket on the other side (78-93%% with 0.01-0.03 mm between racked balls; needs "
+                             "such a rack, so it changes the default --rack-gap to 0.00003). The cue ball is put down "
+                             "a little off (--place-error-mm) and the robot looks and re-aims")
+    parser.add_argument("--place-error-mm", type=float, default=None,
+                        help="how far off the cue ball is put down for the break (1 sd); the robot then re-aims. "
+                             "Default 2 with --middle-pocket-break, else 0")
     parser.add_argument("--display-break", action="store_true",
                         help="display mode: the rack is set up in the same order every time and the robot plays "
                              "the same break (break_shot.DISPLAY_BREAK) with no search, which only repeats with "
                              "--rack-gap 0.00003 (every ball touching); prints whether racks were "
                              "cleared with the same shots")
-    parser.add_argument("--rack-gap", type=float, default=0.0005,
-                        help="metres between racked balls (0.0005 = a hand rack, 0.0001 = a racking template, 0.00003 = balls touching)")
+    parser.add_argument("--rack-gap", type=float, default=None,
+                        help="metres between racked balls (0.0005 = a hand rack, the default; 0.0001 = a racking template, 0.00003 = balls touching)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     parser.add_argument("--sharp", action=argparse.BooleanOptionalAction, default=True,
@@ -150,8 +158,17 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--body needs --replay or --live, and can't be combined with --show-plans")
     if args.side_rail_break and args.game != "nine":
         parser.error("--side-rail-break is a 9-ball break")
+    if args.middle_pocket_break and args.game != "nine":
+        parser.error("--middle-pocket-break is a 9-ball break")
+    if args.middle_pocket_break and (args.side_rail_break or args.display_break or args.safe_break):
+        parser.error("--middle-pocket-break is already a choice of break: drop the other break option")
+    if args.rack_gap is None:
+        args.rack_gap = TEMPLATE_GAP if args.middle_pocket_break else 0.0005
     logging.basicConfig(level=logging.INFO if args.racks == 1 else logging.WARNING, format="%(message)s")
 
+    place_error_mm = args.place_error_mm
+    if place_error_mm is None:
+        place_error_mm = 2.0 if args.middle_pocket_break and not args.perfect_hardware else 0.0
     todays_arm = CueArmError(direction_deg=args.aim_error_deg, speed_fraction=args.speed_error_pct / 100, tip_offset=0.01)
     usual_camera_mm = 0.5 if args.camera == "simple" or args.sharp else 2.5
     camera_mm = args.camera_error_mm if args.camera_error_mm is not None else usual_camera_mm
@@ -212,9 +229,11 @@ def main(argv: list[str] | None = None) -> None:
         if not args.banks:
             settings.banks_to_try = settings.kicks_to_try = 0
         order = random.Random(RACK_ORDER_SEED) if args.display_break and rules == "nine" else None
-        start = rack(random.Random(seed), args.rack_gap, order=order) if order else rack(random.Random(seed), args.rack_gap)
+        rack_options = {"order": order} if order else {"nine_on_spot": True} if args.middle_pocket_break else {}
+        start = rack(random.Random(seed), args.rack_gap, **rack_options)
         table = SimulatedPoolTable(
-            start, physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed
+            start, physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed,
+            break_place_error_m=place_error_mm / 1000,
         )
         planner, cue_arm, recorder = ShotPlanner(physics, settings), table, None
         vision, hand = table, table
@@ -248,6 +267,8 @@ def main(argv: list[str] | None = None) -> None:
             break_settings = BreakSettings(style="chinese", rack_gap=args.rack_gap)
         elif args.display_break:
             break_settings = BreakSettings(style="display")
+        elif args.middle_pocket_break:
+            break_settings = BreakSettings(aim_for="drop", style="middle_pocket", nine_on_spot=True, rack_gap=args.rack_gap)
         elif args.side_rail_break:
             break_settings = BreakSettings(aim_for="drop", style="side_rail")
         elif rules in ("nine", "ten") and not args.safe_break:
@@ -260,7 +281,7 @@ def main(argv: list[str] | None = None) -> None:
         robot = PoolRobot(vision, cue_arm, hand, planner, rules, break_planner,
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
                           push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by,
-                          in_order=args.in_order)
+                          in_order=args.in_order, re_aim_break=place_error_mm > 0)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))

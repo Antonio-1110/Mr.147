@@ -19,14 +19,14 @@ ball's position is part of the search.
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator
 from mr147.pool.balls import ball_id
 from mr147.pool.chinese_eight_ball import ChineseEightBallGame
 from mr147.pool.eight_ball import EightBallGame
-from mr147.pool.layouts import eight_ball_rack, nine_ball_rack, ten_ball_rack
+from mr147.pool.layouts import HEAD_BALL_WITH_NINE_ON_SPOT, eight_ball_rack, nine_ball_rack, ten_ball_rack
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot_goals import outcome_of
 from mr147.pool.table import FOOT_SPOT, HEAD_STRING_X, Position, distance
@@ -69,9 +69,12 @@ class BreakSettings:
     # display robot that should break the same way each time (see pool.break_repeat).
     # "chinese": CHINESE_BREAK, or CHINESE_TEMPLATE_BREAK when rack_gap says the balls touch
     # (no search, judged on fresh racks).
+    # "middle_pocket": the 1 into the middle pocket (MIDDLE_POCKET_BREAKS). Needs `nine_on_spot`
+    # and a rack with every ball touching.
     # "nine_ball", "ten_ball": the best breaks from the study (NINE_BALL_BREAKS, TEN_BALL_BREAKS).
     style: str = "grid"
     display: tuple[float, float, float, float] | None = None  # (cue y, hit, speed, tip height); None = DISPLAY_BREAK
+    nine_on_spot: bool = False  # 9-ball racked with the 9, not the 1, on the foot spot
 
 
 # Breaks as (cue ball distance from the table's centre line in metres, hit on the head ball in
@@ -99,7 +102,21 @@ TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
     (0.59, 0.0, 12.0, 0.05),
     (0.4, -0.1, 12.0, 0.05),  # 71%
 )
-KNOWN_BREAKS = {"nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
+
+# 9-ball, the professionals' cut break: 9 on the foot spot, cue ball off to one side, a cut on the
+# 1 that sends it across into the middle pocket on the other side. A little backspin keeps the
+# cue ball up. 2026-12-29 study, 300-500 racks per gap that it was not chosen on, today's arm, cue
+# ball placed 2 mm off and the shot re-aimed at where it lies (BreakPlanner.aim_again):
+#   gap between balls (mm)    0    0.01  0.02  0.03  0.04  0.05  0.1  0.5
+#   1 in that middle pocket   69%  90%   93%   78%   60%   43%   20%  8%
+#   some ball drops, no foul  81%  93%   94%   88%   76%   69%   53%  33%
+# Only for a template rack. Speed: 6.5 m/s of cue sends the cue ball off at 9.7 m/s (22 mph). At
+# 7.5 (11.2 m/s, 25 mph) the 1 goes in as often on gaps of 0.01-0.03 mm but the cue ball
+# scratches twice as often (6% against 3%); under 6 the rack opens less, at 3-4 the 1 misses more.
+MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
+    (0.45, 0.55, 6.5, -0.12),
+)
+KNOWN_BREAKS = {"middle_pocket": MIDDLE_POCKET_BREAKS, "nine_ball": NINE_BALL_BREAKS, "side_rail": SIDE_RAIL_BREAKS, "ten_ball": TEN_BALL_BREAKS}
 
 
 # The most repeatable break found (2026-12-24, realistic rack, about 750 breaks searched): soft,
@@ -163,12 +180,20 @@ class BreakPlanner:
         # The arm's own error, added to every test break. Without it the planner picked
         # breaks that only work when struck perfectly (rated 90%, really about 50%).
         self.cue_arm = cue_arm
+        if self.settings.nine_on_spot and game != "nine":
+            raise ValueError("nine_on_spot is a 9-ball rack")
+        self.head_ball = HEAD_BALL_WITH_NINE_ON_SPOT if self.settings.nine_on_spot else FOOT_SPOT
+
+    def _new_rack(self, rng: random.Random) -> TableState:
+        if self.settings.nine_on_spot:
+            return nine_ball_rack(rng, self.settings.rack_gap, nine_on_spot=True)
+        return _rack(self.game)(rng, self.settings.rack_gap)
 
     def plan(self, rng: random.Random | None = None) -> BreakPlan:
         s = self.settings
         rng = rng or random.Random(0)
         self._arm_rng = random.Random(rng.random())
-        racks = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.racks)]
+        racks = [self._new_rack(random.Random(rng.random())) for _ in range(s.racks)]
 
         if s.style == "display":  # no search: the same break every time
             y, offset, speed, height = s.display or DISPLAY_BREAK
@@ -192,18 +217,30 @@ class BreakPlanner:
                         tried.append(self._judge(cue_ball, shot, racks))
         tried.sort(key=lambda b: b.score, reverse=True)
 
-        fresh = [_rack(self.game)(random.Random(rng.random()), s.rack_gap) for _ in range(s.confirm_racks)]
+        fresh = [self._new_rack(random.Random(rng.random())) for _ in range(s.confirm_racks)]
         confirmed = [self._judge(b.cue_ball, b.shot, fresh) for b in tried[: s.confirm_top]]
         return max(confirmed, key=lambda b: b.score)
 
     def _shot(self, cue_ball: Position, offset: float, speed: float, height: float | None = None) -> Shot:
-        """Aim at the head ball (on the foot spot), `offset` ball radii to the side of full."""
-        head = FOOT_SPOT
+        """Aim at the head ball, `offset` ball radii to the side of full."""
+        head = self.head_ball
         direction = pot_geometry.direction_deg(cue_ball, head)
         r = self.physics.table.ball_radius
         dist = distance(cue_ball, head)
         direction += math.degrees(math.atan2(offset * r, dist))
         return Shot(direction, speed, height=self.settings.height if height is None else height)
+
+    def aim_again(self, plan: BreakPlan, cue_ball: Position, head_ball: Position) -> BreakPlan:
+        """The same hit on the head ball, from where the cue ball and head ball really are.
+
+        A cue ball placed 2 mm to the side and struck in the planned direction hits the head
+        ball 2 mm off, which is enough to miss the pocket.
+        """
+        meant = plan.shot.direction_deg - pot_geometry.direction_deg(plan.cue_ball, self.head_ball)
+        sideways = math.tan(math.radians(meant)) * distance(plan.cue_ball, self.head_ball)
+        direction = pot_geometry.direction_deg(cue_ball, head_ball)
+        direction += math.degrees(math.atan2(sideways, distance(cue_ball, head_ball)))
+        return replace(plan, cue_ball=cue_ball, shot=replace(plan.shot, direction_deg=direction))
 
     def _opens_pack(self, before: TableState, after: TableState) -> bool:
         unmoved = sum(
