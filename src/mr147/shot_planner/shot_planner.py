@@ -230,9 +230,12 @@ class PlannerSettings:
         picked by their whole landing area, and there are more speeds and side spins to pick
         from. 9-ball, 60 racks, 2026-12-25 (pool.clear_chance): the chance of clearing a rack
         went from 54% to 68%. The extra speeds and spins alone gave nothing (52%).
+        2027-01-01: the best shots are fine-tuned and later pots judged with full_pot_chance:
+        63% to 75% on the 60 practice tables of the standard pool test.
         """
         return cls(**{**dict(position_weight=1.0, landing_replays=6, push_out_wide=True,
-                             speeds=(0.6, 0.9, 1.3, 1.7, 2.2, 3.0), sides=(-0.3, 0.0, 0.3)), **changes})
+                             speeds=(0.6, 0.9, 1.3, 1.7, 2.2, 3.0), sides=(-0.3, 0.0, 0.3),
+                             refine_shots=6, full_pot_chance=True), **changes})
     # Escapes (plan_escape): when there is nothing to pot, the easiest-looking this-many
     # routes onto the ball on (straight, or off up to `escape_max_cushions` cushions) are
     # tuned in the simulator at each speed, then stress tested. 0 switches them off.
