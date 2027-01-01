@@ -95,6 +95,7 @@ def to_pooltool_direction(direction_deg: float) -> float:
 TIGHT_RACK_CONTACTS = 12
 TIGHT_GAP = 0.0015
 CLEAR_GAP = 0.00001  # metres; see PhysicsSimulator.on_the_cloth
+HANGS_WITHIN = 0.005  # metres: a ball this little over a hole is really on its edge
 MAX_EVENTS = 1000  # per shot; see PhysicsSimulator._run
 
 
@@ -137,6 +138,8 @@ class PhysicsSimulator:
         self._table_shape = fast_loop.TableShape(self.pooltool_table)
         segments = self.pooltool_table.cushion_segments
         self._cushion_lines = [(*map(float, s.p1[:2]), *map(float, s.p2[:2])) for s in segments.linear.values()]
+        self._holes = [(float(p.center[0]), float(p.center[1]), float(p.radius))
+                       for p in self.pooltool_table.pockets.values()]
         self._cushion_arcs = [(float(a.center[0]), float(a.center[1]), float(a.radius))
                               for a in segments.circular.values()]
 
@@ -226,12 +229,14 @@ class PhysicsSimulator:
         return result, frames
 
     def on_the_cloth(self, table: TableState) -> TableState:
-        """The same table, with balls that touch or overlap a cushion or each other moved just clear.
+        """The same table, with balls that touch or overlap a cushion, each other or the edge of a
+        pocket's hole moved just clear.
 
         Half a millimetre of camera error is enough to place a ball a hair inside another or inside
         a cushion. Real balls can't be there, and pooltool only notices things *arriving* at each
         other: whatever starts out touching rolls straight through. Of 121 hits on a ball frozen to
-        a long rail, 45 left it inside the wood; a cue ball frozen to a ball went through it.
+        a long rail, 45 left it inside the wood; a cue ball frozen to a ball went through it; and a
+        cue ball seen 0.3 mm over the edge of a hole dropped at once, whatever the shot.
         A tight rack is left alone: the break has its own way with touching balls.
         """
         places = {b: self.to_pooltool_position(p) for b, p in table.positions.items()}
@@ -273,6 +278,8 @@ class PhysicsSimulator:
                 x, y = _clear_of(x, y, x1 + along * dx, y1 + along * dy, r)
         for cx, cy, radius in self._cushion_arcs:
             x, y = _clear_of(x, y, cx, cy, radius + r, least=radius)
+        for cx, cy, radius in self._holes:  # over the hole a ball would have dropped: it hangs on the edge
+            x, y = _clear_of(x, y, cx, cy, radius + CLEAR_GAP, least=radius - HANGS_WITHIN)
         return x, y
 
     def _run(self, table: TableState, shot: Shot, keep_history: bool = True) -> "pt.System":
