@@ -128,6 +128,20 @@ class PoolRobot:
             self._carry_on_after_break(scratched)
             note = None
 
+        return self._run_out(note, max_shots, break_result, balls_on_break)
+
+    def run_from(self, scratched: bool = False, max_shots: int = 30) -> RunReport:
+        """Clear a table as a break left it (the robot has not seen the break itself).
+
+        scratched: the cue ball is in hand behind the head string.
+        """
+        self._look(first=True)
+        self.game.on_table = {number_of(str(b)) for b in self.memory.table.positions if b != "white"}
+        self.game.is_break = False
+        self._carry_on_after_break(scratched)
+        return self._run_out(None, max_shots)
+
+    def _run_out(self, note: str | None, max_shots: int, break_result: str = "", balls_on_break: int = 0) -> RunReport:
         while note is None and self.shots < max_shots:
             note = self._play_one_shot()
         report = RunReport(self.balls_potted, self.shots, self.game.winner == 0, note or "shot limit",

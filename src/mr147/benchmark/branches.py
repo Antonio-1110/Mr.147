@@ -28,8 +28,9 @@ def safe_name(ref: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", ref).strip("-") or "ref"
 
 
-def run_on_ref(ref: str, out: Path, run_args: list[str], keep_worktree: bool = False) -> Path:
-    """Run `mr147-bench run` on `ref` in a temporary worktree. Returns the results file."""
+def run_on_ref(ref: str, out: Path, run_args: list[str], keep_worktree: bool = False,
+               command: str = "run") -> Path:
+    """Run `mr147-bench run` (or `pool`) on `ref` in a temporary worktree. Returns the results file."""
     root = repo_root()
     folder = Path(tempfile.mkdtemp(prefix=f"mr147-bench-{safe_name(ref)}-"))
     worktree = folder / "repo"
@@ -37,11 +38,13 @@ def run_on_ref(ref: str, out: Path, run_args: list[str], keep_worktree: bool = F
                    capture_output=True, text=True)
     try:
         package = worktree / "src" / "mr147" / "benchmark"
+        if command == "pool" and not (package / "pool_suite.py").exists():
+            raise SystemExit(f"{ref} is older than the pool test: merge the pool test into it first")
         if not package.exists():
             print(f"[{ref}] has no benchmark yet: using this one's benchmark code with {ref}'s planner")
             shutil.copytree(HERE, package, ignore=shutil.ignore_patterns("__pycache__"))
         env = {**_environ(), "PYTHONPATH": str(worktree / "src")}
-        cmd = [sys.executable, "-m", "mr147.benchmark", "run", "--label", ref, "--out", str(out.resolve()),
+        cmd = [sys.executable, "-m", "mr147.benchmark", command, "--label", ref, "--out", str(out.resolve()),
                *run_args]
         print(f"[{ref}] {' '.join(cmd[1:])}")
         subprocess.run(cmd, cwd=worktree, env=env, check=True)
