@@ -60,10 +60,19 @@ class _TimedPlanner:
         self.last_plan = None
         self.last_seconds = 0.0
 
-    def plan(self, *args, **kwargs):
+    def start_shot(self) -> None:
+        self.last_plan, self.last_seconds = None, 0.0
+
+    def plan(self, *args, **kwargs):  # what robots asked for before plan_for
+        return self._timed(self.planner.plan, *args, **kwargs)
+
+    def plan_for(self, *args, **kwargs):  # may be asked more than once for one shot
+        return self._timed(self.planner.plan_for, *args, **kwargs)
+
+    def _timed(self, ask, *args, **kwargs):
         started = time.perf_counter()
-        self.last_plan = self.planner.plan(*args, **kwargs)
-        self.last_seconds = time.perf_counter() - started
+        self.last_plan = ask(*args, **kwargs)
+        self.last_seconds += time.perf_counter() - started
         return self.last_plan
 
     def __getattr__(self, name):
@@ -102,11 +111,13 @@ def play_frame(position: Position, level_name: str, preset: str = "default", max
                                camera_error_m=level.camera_mm / 1000, random_seed=position.seed)
         planner = _TimedPlanner(planner or ShotPlanner(physics, planner_settings(preset, level, position.seed)))
         robot = SnookerRobot(vision=table, cue_arm=table, planner=planner)
+        # The robot may ask for several plans and play one of them: keep the one it plays.
+        robot.on_plan = lambda _, plan: setattr(planner, "last_plan", plan)
         robot.look_at_table()
         frame.best_possible = robot.rules.best_possible_score()
         for number in range(1, max_shots + 1):
             ball_on = robot.rules.ball_on()
-            planner.last_plan = None
+            planner.start_shot()
             table.last_result = None
             try:
                 report = robot.play_one_shot()

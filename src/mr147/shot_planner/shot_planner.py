@@ -411,6 +411,9 @@ class ShotPlanner:
             if (pot.kind, pot.target, pot.pocket, pot.combination_onto) != (
                     plan.kind, plan.target, plan.pocket, plan.combination_onto):
                 continue
+            if len(pot.cushion_points) != len(plan.cushion_points) or any(
+                    pot_geometry.distance(a, b) > 0.1 for a, b in zip(pot.cushion_points, plan.cushion_points)):
+                continue  # the same pocket, but another way round the cushions
             direction = self._tune_aim(table, pot, replace(plan.shot, direction_deg=pot.aim_direction_deg))
             if direction is None:
                 continue

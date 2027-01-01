@@ -118,7 +118,7 @@ def test_easy_direct_pot_beats_a_bank(pool_physics):
 
 def test_banks_and_kicks_can_be_switched_off(pool_physics):
     game = NineBallGame(on_table={1, 2, 3, 4, 5, 6, 7, 9}, is_break=False)
-    settings = PlannerSettings(**{**QUICK.__dict__, "banks_to_try": 0, "kicks_to_try": 0})
+    settings = PlannerSettings(**{**QUICK.__dict__, "banks_to_try": 0, "kicks_to_try": 0, "multi_cushion_shots_to_try": 0})
     plan = ShotPlanner(pool_physics, settings).plan_for(NO_DIRECT_POT, nine_ball_goal(game, combinations=False))
     assert plan is None
 

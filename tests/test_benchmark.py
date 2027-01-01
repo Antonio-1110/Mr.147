@@ -102,7 +102,7 @@ def test_max_shots_ends_the_frame(physics):
 class _FollowIntoTheCorner:
     """Always plays the same hard follow shot: the red, then the cue ball, into the corner pocket."""
 
-    def plan(self, *args, **kwargs):
+    def plan_for(self, *args, **kwargs):
         from mr147.interfaces.cue_arm import Shot
         from mr147.shot_planner.shot_planner import PlannedShot
         from mr147.table_memory import TableState
@@ -114,7 +114,7 @@ def test_cue_ball_in_off_is_a_miss_not_a_crash(physics):
     from mr147.table_memory import TableState
 
     table = TableState({"white": (1.40, 0.50), "red_01": (1.60, 0.70), "black": (1.46, 0.0)})
-    result = physics.simulate(table, _FollowIntoTheCorner().plan().shot)
+    result = physics.simulate(table, _FollowIntoTheCorner().plan_for().shot)
     assert "white" in result.potted_ball_ids, "the test shot should go in off"
     f = play_frame(Position("open6", 0), "perfect", start_table=table, planner=_FollowIntoTheCorner(),
                    physics=physics)

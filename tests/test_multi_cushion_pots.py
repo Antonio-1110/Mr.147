@@ -127,5 +127,5 @@ def test_multi_cushion_pots_are_only_a_backup(physics):
 
 def test_multi_cushion_pots_can_be_switched_off(physics):
     goal = snooker_goal(MIDDLE_RED, Colour.RED, Colour.BLACK)
-    off = PlannerSettings(**{**ONLY_MULTI.__dict__, "multi_cushion_shots_to_try": 0})
+    off = PlannerSettings(**{**ONLY_MULTI.__dict__, "multi_cushion_shots_to_try": 0, "wide_search_when_stuck": False})
     assert ShotPlanner(physics, off).plan_for(MIDDLE_RED, goal) is None
