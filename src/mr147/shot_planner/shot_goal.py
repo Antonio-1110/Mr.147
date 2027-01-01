@@ -40,6 +40,10 @@ class ShotGoal:
                   pots one ball. A planner with a perfect arm plays the last few out in full
                   before choosing. None = the game doesn't say.
     called_shots: the ball we mean to pot must drop in the pocket we aim it at (10-ball).
+    is_fair_hit:  (result) -> was it a legal shot even though nothing went in? Used when
+                  there is no pot and the planner only has to escape a snooker. None =
+                  the cue ball hits one of `targets` first, stays on the table, and
+                  nothing but targets goes down.
     """
 
     targets: frozenset[str]
@@ -55,3 +59,4 @@ class ShotGoal:
     def as_called(self, result: ShotResult, ball: str, pocket: int) -> bool:
         """False if this game calls its shots and `ball` did not drop in `pocket`."""
         return not self.called_shots or (ball, pocket) in zip(result.potted_ball_ids, result.pockets_entered)
+    is_fair_hit: Callable[[ShotResult], bool] | None = None

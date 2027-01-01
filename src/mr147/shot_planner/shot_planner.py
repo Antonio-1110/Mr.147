@@ -12,7 +12,8 @@ ball in a good place for the next ball. Cheapest filters first:
                        cushion into the pocket) and, when there is no direct pot,
                        kicks (cue ball off one cushion first). They compete on the
                        same score, so a bank is only chosen when it really is the
-                       better shot.
+                       better shot. Still no direct pot: a backup of banks and
+                       kicks off two or three cushions (mirror routes).
   2. Tune the aim:     ghost-ball aiming ignores "throw" (friction between the
                        balls), so adjust the direction in the simulator until the
                        object ball really heads for the pocket. For a bank, until it
@@ -47,6 +48,12 @@ ball in a good place for the next ball. Cheapest filters first:
 
 The robot then plays only this one shot, looks at the table again and plans the
 next one (plan a little ahead, play one, replan).
+
+Snookered (no pot at all, and no straight line to the ball on): plan_escape()
+lists routes off one to three cushions onto the ball on (escape_routes.py, the
+mirror method), corrects each aim in the simulator until the cue ball really
+meets the ball, and picks the route that hits it most often with arm and camera
+error added.
 """
 
 import math
@@ -55,7 +62,8 @@ from dataclasses import dataclass, field, replace
 
 from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator, ShotResult
-from mr147.shot_planner import pot_geometry
+from mr147.shot_planner import escape_routes, pot_geometry
+from mr147.shot_planner.escape_routes import EscapeOption
 from mr147.shot_planner.pocket_window import PocketWindows
 from mr147.shot_planner.pot_geometry import PotOption
 from mr147.shot_planner.shot_goal import ShotGoal
@@ -80,6 +88,10 @@ class PlannerSettings:
     # when there is no direct pot at all. 0 switches them off.
     banks_to_try: int = 3
     kicks_to_try: int = 3
+    # The backup: when there is no direct pot, also this many of the easiest banks and
+    # kicks off two to `multi_cushion_max` cushions. 0 switches them off.
+    multi_cushion_shots_to_try: int = 4
+    multi_cushion_max: int = 3
     speeds: tuple[float, ...] = (0.8, 1.3, 2.0, 3.0)  # metres per second
     heights: tuple[float, ...] = (-0.5, -0.25, 0.0, 0.25, 0.5)  # screw ... follow
     sides: tuple[float, ...] = (0.0,)  # side spin (off by default)
@@ -193,6 +205,14 @@ class PlannerSettings:
         """
         return cls(**{**dict(position_weight=1.0, landing_replays=6, push_out_wide=True,
                              speeds=(0.6, 0.9, 1.3, 1.7, 2.2, 3.0), sides=(-0.3, 0.0, 0.3)), **changes})
+    # Escapes (plan_escape): when there is nothing to pot, the easiest-looking this-many
+    # routes onto the ball on (straight, or off up to `escape_max_cushions` cushions) are
+    # tuned in the simulator at each speed, then stress tested. 0 switches them off.
+    escapes_to_try: int = 6
+    escape_max_cushions: int = 3
+    escape_speeds: tuple[float, ...] = (1.5, 2.5, 3.5)  # metres per second: three cushions need pace
+    escape_aim_good_enough_m: float = 0.002  # stop tuning when the cue ball is this close to full ball
+    escape_aim_tuning_attempts: int = 8
 
 
 @dataclass(frozen=True)
@@ -211,7 +231,7 @@ class PlannedShot:
     splits_the_pack: bool = False  # the cue ball runs into tied-up balls after the pot
     combination_onto: str | None = None  # a combination: `target` is hit first and pots this ball
     push_out: bool = False  # 9-ball push out: just roll the cue ball to a better spot
-    kind: str = "pot"  # "pot", "combination", "bank" or "kick"
+    kind: str = "pot"  # "pot", "combination", "bank", "kick" or "escape"
     cushion_point: Position | None = None  # bank/kick: where the ball should meet the cushion (mirror guess)
     # Two balls ahead: from where the cue ball stops, the best next shot's
     # (chance it goes in x chance of potting the ball after). None = not looked at.
@@ -230,6 +250,12 @@ class PlannedShot:
         """Does the potted ball bounce on the way (more than a touch of the pocket's own jaws)?"""
         pocket = self.potted_ball_path[-1] if self.potted_ball_path else (0.0, 0.0)
         return any(math.dist(p, pocket) > 0.2 for p in self.potted_ball_path[1:-1])
+    # Banks and kicks off two or three cushions, and escapes: every cushion point in
+    # order (mirror guess). Escape: nothing is aimed at a pocket (pocket is -1), the cue
+    # ball meets these points and then `target`; chance_of_fair_hit is the share of
+    # stress-test replays that hit the ball on legally, and chance_of_potting is 0.
+    cushion_points: tuple[Position, ...] = ()
+    chance_of_fair_hit: float = 1.0
 
     @property
     def potted_ball(self) -> str:
@@ -715,7 +741,118 @@ class ShotPlanner:
             shots += pot_geometry.all_bank_options(table, goal.targets, pockets, game)[: s.banks_to_try]
         if s.kicks_to_try and not have_direct_pot:
             shots += pot_geometry.all_kick_options(table, goal.targets, pockets, game)[: s.kicks_to_try]
+        if s.multi_cushion_shots_to_try and not have_direct_pot:
+            shots += pot_geometry.all_multi_cushion_options(
+                table, goal.targets, pockets, game, s.multi_cushion_max)[: s.multi_cushion_shots_to_try]
         return shots
+
+    # ---- escaping a snooker -------------------------------------------------------------
+
+    def plan_escape(self, table: TableState, goal: ShotGoal) -> PlannedShot | None:
+        """No pot: just hit the ball on legally, off as many cushions as it takes (up to three).
+
+        Routes come from the mirror method (escape_routes.py), easiest first. Each one is
+        corrected in the simulator at every escape speed, then the shots that hit are
+        replayed with arm and camera error. The choice is the one that hits the ball on
+        most often; on a tie, fewer cushions, then the slower shot. None if no route hits.
+        """
+        s, game = self.settings, self.physics.table
+        if not s.escapes_to_try:
+            return None
+        rng = random.Random(s.random_seed)
+        fair = goal.is_fair_hit or self._default_fair_hit(goal)
+        options = escape_routes.all_escape_options(
+            table, sorted(goal.targets), self.physics.pockets, game, s.escape_max_cushions)[: s.escapes_to_try]
+
+        best: tuple[tuple, PlannedShot] | None = None
+        for option in options:
+            for speed in s.escape_speeds:
+                direction = self._tune_escape_aim(table, option, Shot(option.aim_direction_deg, speed))
+                if direction is None:
+                    continue
+                shot = Shot(direction, speed)
+                result = self._simulate(table, shot)
+                if result is None or not fair(result):
+                    continue
+                chance = self._fair_hit_chance(table, shot, fair, rng)
+                cue = game.cue_ball
+                plan = PlannedShot(
+                    shot=shot, target=result.first_ball_hit, pocket=-1, chance_of_potting=0.0,
+                    position_quality=0.0, score=chance,
+                    cue_ball_stops_at=result.final_table.positions.get(cue, result.cue_ball_path[-1]),
+                    cue_ball_path=result.cue_ball_path, predicted_table=goal.respot(result.final_table, result),
+                    kind="escape", cushion_points=option.cushion_points, chance_of_fair_hit=chance,
+                )
+                rank = (chance, -option.number_of_cushions, -speed)
+                if best is None or rank > best[0]:
+                    best = (rank, plan)
+        return None if best is None else best[1]
+
+    def _default_fair_hit(self, goal: ShotGoal):
+        cue = self.physics.table.cue_ball
+
+        def fair(result: ShotResult) -> bool:
+            return (result.first_ball_hit in goal.targets
+                    and cue in result.final_table.positions
+                    and all(b in goal.targets for b in result.potted_ball_ids))
+        return fair
+
+    def _simulate(self, table: TableState, shot: Shot) -> ShotResult | None:
+        try:
+            return self.physics.simulate(table, shot)
+        except ValueError:  # a rare numerical failure inside pooltool (see plan_push_out)
+            return None
+
+    def _tune_escape_aim(self, table: TableState, option: EscapeOption, shot: Shot) -> float | None:
+        """Correct the mirror aim until the cue ball meets the target full ball."""
+        return self._tune_cue_ball_onto(table, table.positions[option.target], option.target, shot)
+
+    def _tune_cue_ball_onto(self, table: TableState, target: Position, ball: str, shot: Shot) -> float | None:
+        """Correct the aim until the cue ball arrives at `target` and touches `ball` (secant method).
+
+        `target` is the ball's centre (an escape: full ball) or a ghost ball (a kick).
+        The error is how far to the side of `target` the cue ball arrives
+        (escape_routes.cue_ball_miss_m), so it is measured on misses too. Returns the
+        best direction found, or None if no simulation could be read.
+        """
+        s, d = self.settings, self.physics.table.ball_diameter
+        tried_directions: list[float] = []
+        errors: list[float] = []
+        direction = shot.direction_deg
+        for _ in range(s.escape_aim_tuning_attempts):
+            result = self._simulate(table, replace(shot, direction_deg=direction))
+            if result is None:
+                break
+            hit_at = table.positions.get(result.first_ball_hit) if result.first_ball_hit else None
+            error = escape_routes.cue_ball_miss_m(result.cue_ball_path, target, hit_at, d)
+            if error is None:
+                break
+            tried_directions.append(direction)
+            errors.append(error)
+            if abs(error) < s.escape_aim_good_enough_m and result.first_ball_hit == ball:
+                break
+            if len(errors) < 2 or errors[-1] == errors[-2]:
+                direction += 0.1  # small nudge to learn how the error responds
+            else:
+                per_degree = (errors[-1] - errors[-2]) / (tried_directions[-1] - tried_directions[-2])
+                step = -errors[-1] / per_degree
+                direction += max(-3.0, min(3.0, step))  # a wild step usually means another route was found
+        if not tried_directions:
+            return None
+        best = min(range(len(errors)), key=lambda i: abs(errors[i]))
+        return tried_directions[best]
+
+    def _fair_hit_chance(self, table: TableState, shot: Shot, fair, rng: random.Random) -> float:
+        """Share of replays, with arm and camera error, that still hit the ball on legally."""
+        s = self.settings
+        replays = s.stress_test_replays
+        if replays == 0:
+            return 1.0
+        hits = 0
+        for _ in range(replays):
+            result = self._simulate(s.uncertainty.add_camera_error(table, rng), s.uncertainty.cue_arm.add_to(shot, rng))
+            hits += result is not None and fair(result)
+        return hits / replays
 
     def plan_push_out(self, table: TableState, goal: ShotGoal) -> PlannedShot | None:
         """9-ball push out: roll the cue ball, touching nothing, to where the ball on is easiest.
@@ -903,19 +1040,36 @@ class ShotPlanner:
         heads_to = pot.target_heads_to or pocket
         wanted = pot_geometry.direction_deg(object_ball, heads_to)
 
+        mouth = pot_geometry.pocket_mouth(pocket, self.physics.table)
+        multi = len(pot.cushion_points) > 1
+        route_length = sum(pot_geometry.distance(a, b) for a, b in
+                           zip((object_ball, *pot.cushion_points), (*pot.cushion_points, mouth)))
+
         def aim_error(result: ShotResult) -> float | None:
             if result.first_ball_hit != pot.target or result.first_ball_hit_direction_deg is None:
                 return None
+            if pot.kind == "bank" and multi:
+                # Off several cushions: how far to the side of the pocket's mouth the object
+                # ball went, as an angle seen over the length of its route.
+                miss = pot_geometry.path_miss_m([p for _, p, _ in result.first_ball_path], mouth)
+                return None if miss is None else math.degrees(miss / max(route_length, 0.1))
             if pot.kind == "bank":  # judge the bounce, not the line to the mirror guess
-                return pot_geometry.bank_aim_error_deg(
-                    result.first_ball_path, pot_geometry.pocket_mouth(pocket, self.physics.table))
+                return pot_geometry.bank_aim_error_deg(result.first_ball_path, mouth)
             return pot_geometry.angle_between_deg(wanted, result.first_ball_hit_direction_deg)
+
+        direction = shot.direction_deg
+        if pot.kind == "kick" and multi:
+            # The mirror guess off two or three cushions often misses the object ball
+            # altogether, so first steer the cue ball onto the ghost ball, then fine-tune the cut.
+            ghost = pot_geometry.ghost_ball_position(object_ball, heads_to, self.physics.table.ball_diameter)
+            direction = self._tune_cue_ball_onto(table, ghost, pot.target, shot)
+            if direction is None:
+                return None
 
         tried_directions: list[float] = []
         errors: list[float] = []
-        direction = shot.direction_deg
         # A cushion between the cue and the pocket makes the first guess rougher: allow more tries.
-        attempts = self.settings.aim_tuning_attempts + (3 if pot.kind in ("bank", "kick") else 0)
+        attempts = self.settings.aim_tuning_attempts + (3 if pot.kind in ("bank", "kick") else 0) + (3 if multi else 0)
         for _ in range(attempts):
             result = self.physics.simulate(table, replace(shot, direction_deg=direction))
             error = aim_error(result)
@@ -983,7 +1137,7 @@ class ShotPlanner:
         finalists = []
         for candidate in by_position:
             key = (candidate.pot.target, candidate.pot.combination_onto, candidate.pot.pocket, candidate.pot.kind,
-                   candidate.pot.cushion_point, candidate.splits)
+                   candidate.pot.cushion_points or candidate.pot.cushion_point, candidate.splits)
             limit = (
                 self.settings.split_finalists_per_pot_option
                 if candidate.splits
@@ -1091,6 +1245,7 @@ class ShotPlanner:
             drops_in=self._drops_in(candidate),
             potted_ball_path=self._potted_ball_path(table, candidate),
             landings=tuple(landings),
+            cushion_points=candidate.pot.cushion_points,
         )
 
     def _drops_in(self, candidate: _Candidate) -> int:
