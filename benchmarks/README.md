@@ -52,3 +52,7 @@ with the planner as the robot plays. Compare a change against it:
 | Chinese 8-ball | 2.4% +-1 | 37.4% +-3 | 65.4% | 20 of 60 |
 
 It took 11 minutes on 4 cores. When the planner on main gets better, record a new baseline.
+
+`pool-fine-tuning.json`: 9-ball only, after the planner started to fine-tune its best shots (2027-01-01).
+83.7% clears. It uses a newer simulator than `pool-baseline.json` (balls no longer roll through what they
+start out touching), so `compare` warns: main's planner on that simulator gets 70.7%, not 68.9%.
