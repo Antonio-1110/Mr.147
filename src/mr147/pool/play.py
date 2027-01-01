@@ -51,7 +51,7 @@ GAMES = {
 }
 # Games that play with PlannerSettings.forgiving when the arm is a little off. The standard
 # test (mr147.benchmark.pool_suite) uses this too, so it always scores what the robot plays.
-FORGIVING_GAMES = ("nine",)
+FORGIVING_GAMES = ("nine", "ten")
 
 NAMES = {"nine": range(1, 10), "ten": range(1, 11)}  # the balls a game uses, if not all 15
 
