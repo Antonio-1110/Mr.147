@@ -163,6 +163,12 @@ class PlannerSettings:
     three_ahead_weight: float = 1.0  # as two_ahead_weight, for the three-ahead value
     # The quick searches inside it stop at the first shot this good: most next shots are easy.
     three_ahead_good_enough: float = 0.98
+    # No good shot here (the best score is under hard_below): compare more shots, and replay each
+    # this many times. 30 replays are rough for a shot that goes in half the time, and the one
+    # that looks best is then often just the luckiest: banks rated 75% really went in 55%.
+    hard_shot_replays: int = 0  # 0 switches it off
+    hard_below: float = 0.85
+    hard_confirm_top: int = 6
     # Play the chosen shot this many times at each of a few slightly different aims, and keep the
     # aim in the middle of what works best (see _centre_aim). 0 switches it off.
     centre_aim_replays: int = 0
@@ -550,8 +556,15 @@ class ShotPlanner:
             confirmed = tuple(sorted(finalists, key=lambda p: p.score, reverse=True))
             candidate_of = {id(p): c for p, (_, c) in zip(finalists, tested)}
         elif s.confirm_top and s.confirm_replays and s.stress_test_replays:
-            self._replay_ahead(table, [c.shot for _, c in to_confirm], rng, s.confirm_replays)
-            tested = [(self._stress_test(table, c, goal, rng, s.confirm_replays, retune=False), c)
+            replays = s.confirm_replays
+            if s.hard_shot_replays and max((p.score for p in finalists), default=0.0) < s.hard_below:
+                replays = s.hard_shot_replays
+                known = {id(c) for _, c in to_confirm}
+                by_score = sorted(zip(finalists, tested), key=lambda pair: pair[0].score, reverse=True)
+                to_confirm += [pair for _, pair in by_score if id(pair[1]) not in known][
+                    : max(0, s.hard_confirm_top - len(to_confirm))]
+            self._replay_ahead(table, [c.shot for _, c in to_confirm], rng, replays)
+            tested = [(self._stress_test(table, c, goal, rng, replays, retune=False), c)
                       for _, c in to_confirm]
             if s.no_real_next_shot_factor < 1.0:
                 tested = [(self._check_next_shot(p, c, goal), c) for p, c in tested]
