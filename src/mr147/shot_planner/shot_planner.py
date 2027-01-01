@@ -413,6 +413,7 @@ class ShotPlanner:
         s = self.settings
         if s.trust_simulation:
             return self.plan_for(table, goal)
+        table = self.physics.on_the_cloth(table)
         self._openness_weight = s.openness_weight * (1.0 - self._openness(table, goal))
         self._tied_up = self._tied_up_balls(table, goal)
         if plan.kind == "combination":
@@ -483,6 +484,7 @@ class ShotPlanner:
         )
 
     def _plan_for(self, table: TableState, goal: ShotGoal, wide: bool = False) -> PlannedShot | None:
+        table = self.physics.on_the_cloth(table)  # the eyes can put a ball a hair inside a cushion
         rng = random.Random(self.settings.random_seed)
         openness_now = self._openness(table, goal)
         self._openness_weight = self.settings.openness_weight * (1.0 - openness_now)
