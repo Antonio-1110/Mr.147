@@ -49,6 +49,7 @@ The robot then plays only this one shot, looks at the table again and plans the
 next one (plan a little ahead, play one, replan).
 """
 
+import math
 import random
 from dataclasses import dataclass, field, replace
 
@@ -141,6 +142,15 @@ class PlannerSettings:
     # search misses the shots that get position and makes good spots look like traps.
     two_ahead_speeds: tuple[float, ...] | None = None
     two_ahead_heights: tuple[float, ...] | None = None
+    # Look three balls ahead, over the whole landing area (with arm error only). Each of the best
+    # shots is replayed this many times with arm error; from every spot the cue ball lands on the
+    # next shot is planned quickly and played with arm error, and from there the two balls after
+    # are looked at. The average takes the place of the two-ahead value, which judges one ball
+    # less, from the one spot the cue ball reaches when struck perfectly. 0 switches it off.
+    three_ahead_landings: int = 0
+    three_ahead_weight: float = 1.0  # as two_ahead_weight, for the three-ahead value
+    # The quick searches inside it stop at the first shot this good: most next shots are easy.
+    three_ahead_good_enough: float = 0.98
 
     # Perfect arm: the simulation comes true exactly, so there is nothing to stress test
     # (every replay would be the same). The arm and camera error in `uncertainty` are then
@@ -438,7 +448,8 @@ class ShotPlanner:
             look_at = s.trust_two_ahead_finalists if s.trust_simulation else s.two_ahead_finalists
             top = tested[: max(look_at, s.confirm_top)]
             for _, c in top:
-                two_ahead[id(c)] = self._two_ahead(c, goal)
+                two_ahead[id(c)] = (self._three_ahead(table, c, goal) if self._looks_three_ahead()
+                                    else self._two_ahead(c, goal))
             if s.trust_simulation and all(two_ahead[id(c)] <= 0 for _, c in top):
                 # No shot leaves a direct pot of the next ball: plan the next shot for real
                 # (banks, kicks, combinations too) and keep the shots that leave one at all.
@@ -516,6 +527,48 @@ class ShotPlanner:
         s = self.settings
         return (s.two_ahead_weight > 0 and s.two_ahead_finalists > 0 and goal.next_goal is not None
                 and self.windows is not None and s.position_from_chance)
+
+    def _looks_three_ahead(self) -> bool:
+        return self.settings.three_ahead_landings > 0 and not self.settings.trust_simulation
+
+    def _three_ahead(self, table: TableState, c: "_Candidate", goal: ShotGoal) -> float:
+        """The chance of potting the next three balls after this shot, averaged over where the
+        cue ball lands with arm error. Balls after the last one count as potted."""
+        s = self.settings
+        rng = random.Random(s.random_seed)  # the same errors for every shot compared
+        total, landed = 0.0, 0
+        for _ in range(s.three_ahead_landings):
+            result = self._play_with_error(table, c.shot, rng)
+            if not goal.is_success(result, c.pot.pocket) or not goal.as_called(result, c.pot.potted_ball, c.pot.pocket):
+                continue  # the miss is already in the chance of potting
+            landed += 1
+            after = goal.respot(result.final_table, result)
+            total += self._run_on(after, goal.next_goal(result, after), rng)
+        return total / landed if landed else 0.0
+
+    def _run_on(self, table: TableState, goal: ShotGoal | None, rng: random.Random) -> float:
+        """Plan the next shot quickly, play it with arm error, and look at the two balls after it."""
+        if goal is None:
+            return 1.0
+        good_enough = self.settings.three_ahead_good_enough
+        found = self._find_next_shot(table, goal, good_enough)
+        if found is None:
+            return 0.0
+        value, chance, shot, pot = found
+        for _ in range(3):  # its misses are in `chance`: carry on from a try that went in
+            result = self._play_with_error(table, shot, rng)
+            if goal.is_success(result, pot.pocket) and goal.as_called(result, pot.potted_ball, pot.pocket):
+                after = goal.respot(result.final_table, result)
+                goal_after = goal.next_goal(result, after)
+                if goal_after is None:
+                    return chance
+                found = self._find_next_shot(after, goal_after, good_enough)
+                return chance * found[0] if found else 0.0
+        return 0.5 * value  # geometry likes it, the simulator keeps missing it
+
+    def _play_with_error(self, table: TableState, shot: Shot, rng: random.Random) -> ShotResult:
+        u = self.settings.uncertainty
+        return self.physics.simulate(u.add_camera_error(table, rng), u.cue_arm.add_to(shot, rng))
 
     def _two_ahead(self, c: "_Candidate", goal: ShotGoal) -> float:
         """From where this shot leaves the cue ball: the best next shot's
@@ -599,9 +652,16 @@ class ShotPlanner:
 
         Direct pots only (banks and combinations count as 0 here), one perfect simulation each.
         """
+        found = self._find_next_shot(table, goal)
+        return found[0] if found else 0.0
+
+    def _find_next_shot(self, table: TableState, goal: ShotGoal, good_enough: float = math.inf,
+                        ) -> tuple[float, float, Shot, PotOption] | None:
+        """best_next_shot's search: (its value, the chance the shot goes in, the shot, the pot).
+        Stops at the first shot worth `good_enough`. None if nothing pots and leaves a pot."""
         s, game, u = self.settings, self.physics.table, self.settings.uncertainty
         pots = pot_geometry.all_pot_options(table, goal.targets, self.physics.pockets, game, self.windows)
-        best = 0.0
+        best, found = 0.0, None
         for pot in pots[: s.two_ahead_pots]:
             chance = pot_geometry.pot_option_chance(pot, table, game, u.cue_arm.direction_deg, u.camera_error_m)
             if chance <= best:  # can't beat what we have, whatever position it leaves
@@ -622,15 +682,19 @@ class ShotPlanner:
                         continue
                     after = goal.respot(result.final_table, result)
                     then = self._next_position(after, goal.next_targets(result, after))
-                    best = max(best, chance * then)
-        return best
+                    if chance * then > best:
+                        best, found = chance * then, (chance * then, chance, Shot(direction, speed, height=height), pot)
+                        if best >= good_enough:
+                            return found
+        return found
 
     def _rescore(self, plan: "PlannedShot", two_ahead: float | None) -> "PlannedShot":
         """The score again, with the look-two-ahead value mixed into the position part."""
         if two_ahead is None:
             return plan
         s = self.settings
-        position = (1 - s.two_ahead_weight) * plan.position_quality + s.two_ahead_weight * two_ahead
+        ahead = s.three_ahead_weight if self._looks_three_ahead() else s.two_ahead_weight
+        position = (1 - ahead) * plan.position_quality + ahead * two_ahead
         w = self._openness_weight
         position_value = (1 - w) * position + w * plan.table_openness
         score = plan.chance_of_potting * plan.chance_break_continues * (
