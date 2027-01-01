@@ -1,0 +1,9 @@
+# Installs changed Python packages. Runs after a pull and before every start; quick when nothing changed.
+[Unit]
+Description=Mr. 147 live demo: Python packages
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Mr.147
+ExecStart=/bin/sh deploy/laptop/update-packages.sh
+TimeoutStartSec=30min

@@ -44,7 +44,8 @@ class YoloDetector:
     """A trained YOLO model (see vision/train.py). Needs the `ultralytics` package."""
 
     def __init__(self, weights: str | Path, min_confidence: float = 0.25, image_size: int = 1280,
-                 device: str | None = None, reader: str | Path | None = None, ball_set: str = "traditional"):
+                 device: str | None = None, reader: str | Path | None = None, ball_set: str = "traditional",
+                 only_on_cloth: bool = True):
         from ultralytics import YOLO  # only needed when a model is actually used
 
         from .reader import BallReader
@@ -53,21 +54,33 @@ class YoloDetector:
         # Optional close-up reader: names each ball from a full-size crop (reader.py).
         self.reader = BallReader(reader, device) if reader else None
         self.ball_set = ball_set  # pool: "traditional" or "modern" colours (pool_balls.BALL_SETS)
+        # Drop what doesn't look like it lies on the cloth (on_cloth). For pictures from an unknown
+        # spot. A robot that knows where its camera is checks the place on the table instead: the
+        # look of the cloth also cost it real balls, in dark corners and pocket jaws.
+        self.only_on_cloth = only_on_cloth
         self.names = self.model.names
         self.min_confidence = min_confidence
         self.image_size = image_size
         self.device = device
 
-    def detect(self, image: np.ndarray) -> list[PixelDetection]:
+    def detect_near(self, image: np.ndarray) -> list[PixelDetection]:
+        """For a picture from close by (the robot leaning over the table). The finder learnt from
+        balls seen from further off and misses very big ones, so it looks at a half-size copy.
+        The reader still gets the full picture."""
+        return self.detect(image, self.image_size // 2)
+
+    def detect(self, image: np.ndarray, image_size: int | None = None) -> list[PixelDetection]:
         bgr = np.ascontiguousarray(image[..., ::-1])  # ultralytics expects OpenCV colour order
         # Ask for every name the model considers (down to a low score), not just the
         # best one, then gather the boxes that sit on the same ball.
         result = self.model.predict(bgr, conf=min(self.min_confidence, CANDIDATE_SCORE),
-                                    imgsz=self.image_size, device=self.device, verbose=False)[0]
+                                    imgsz=image_size or self.image_size, device=self.device, verbose=False)[0]
         raw = [PixelDetection(self.names[int(cls)], tuple(box), float(conf))
                for box, cls, conf in zip(result.boxes.xyxy.tolist(), result.boxes.cls.tolist(),
                                          result.boxes.conf.tolist())]
-        found = on_cloth([d for d in group_boxes(raw) if d.confidence >= self.min_confidence], image)
+        found = [d for d in group_boxes(raw) if d.confidence >= self.min_confidence]
+        if self.only_on_cloth:
+            found = on_cloth(found, image)
         if self.reader is not None:
             from .reader import reread
 

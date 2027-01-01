@@ -1,0 +1,11 @@
+# Always on, and costs nothing: systemd holds the port and starts the demo when someone opens the page.
+[Unit]
+Description=Mr. 147 live demo: start when the page is opened
+
+[Socket]
+ListenStream=127.0.0.1:8146
+# Tailnet-only address. The leading "-" keeps this working if Tailscale isn't up yet.
+ExecStartPost=-/usr/bin/tailscale serve --bg --http=8147 http://127.0.0.1:8146
+
+[Install]
+WantedBy=sockets.target

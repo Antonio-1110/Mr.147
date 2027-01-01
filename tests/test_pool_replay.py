@@ -42,7 +42,7 @@ def test_replay_page_holds_every_shot(physics, tmp_path):
     vision.observe()
 
     page = timeline.write(tmp_path / "rack.html", "Stopped after 0 balls")
-    text = page.read_text()
+    text = page.read_text(encoding="utf-8")
     assert "<title>" in text and "__DATA__" not in text
     data = json.loads(text.split("const DATA = ")[1].split(";\nconst MODERN")[0])
     kinds = [e["kind"] for e in data["events"]]
@@ -86,3 +86,30 @@ def test_head_camera_robot_plays_a_shot(physics, renderer):
     really_down = [b for b in ("1", "2", "9") if b not in table.true_table.positions]
     assert robot.balls_potted == len(really_down)
     assert (note is None) == bool(really_down)
+
+
+def test_replay_page_holds_the_choices_behind_a_shot(physics, tmp_path):
+    """What the page needs to explain a shot: its rivals, its tries, the robot's map and how the stroke went."""
+    start = TableState({"white": (-0.5, 0.1), "1": (0.3, 0.3), "2": (0.6, -0.3), "9": (-0.2, -0.35)})
+    table = SimulatedPoolTable(start, physics, camera_error_m=0.001, random_seed=2)
+    timeline = Timeline(physics, "test rack")
+    planner, vision, arm = timeline.watch_planner(ShotPlanner(physics, QUICK)), timeline.watch_eyes(table), timeline.watch_table(table)
+    robot = PoolRobot(vision, arm, arm, planner)
+    robot.game.is_break = False
+    robot.game.on_table = {1, 2, 9}
+    robot._look(first=True)
+    robot._play_one_shot()
+
+    text = timeline.write(tmp_path / "rack.html", "done").read_text(encoding="utf-8")
+    for slot in ("__CSS__", "__VIEW3D__", "__MAP__", "__PAGE__", "__DATA__"):
+        assert slot not in text
+    events = json.loads(text.split("const DATA = ")[1].split(";\nconst MODERN")[0])["events"]
+    plan = next(e for e in events if e["kind"] == "plan")
+    assert plan["target"] == "1" and plan["ways"] >= len(plan["options"]) >= 1
+    assert plan["options"][0]["played"] and plan["options"][0]["tries"]
+    assert plan["ideas"]
+    assert set(plan["map"]) == set(plan["truth"]) == set(start.positions)
+    assert plan["map"] != plan["truth"]  # the camera is 1 mm out here, and the page shows it
+    shot = next(e for e in events if e["kind"] == "shot")
+    assert set(shot["off"]) == {"aim_deg", "speed_pct"}
+    assert set(shot["into"]) == set(shot["potted"])

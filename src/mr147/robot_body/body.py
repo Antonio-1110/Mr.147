@@ -10,7 +10,7 @@ import mujoco
 import numpy as np
 
 from mr147.game_table import GameTable
-from mr147.robot_body.cue_pose import BED_HEIGHT, RAIL_HEIGHT, RAIL_WIDTH, CuePose, ball_centre
+from mr147.robot_body.cue_pose import RAIL_HEIGHT, RAIL_WIDTH, CuePose, ball_centre
 from mr147.table_memory.table_state import TableState
 
 ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "forearm_roll", "wrist_pitch", "wrist_roll")
@@ -28,6 +28,7 @@ class BodyDescription:
     neck: tuple[str, str] = ("neck_pan_joint", "neck_tilt_joint")  # turn, then nod
     hands: tuple[str, str] = ("right_hand", "left_hand")  # links that hold the cue: grip, bridge
     cue_link: str = "cue"
+    cue_butt: float = -0.27  # where the cue ends, along its own link
     # Pairs of links that meet at a joint that folds, so touching there is normal.
     elbows: tuple[tuple[str, str], ...] = (("right_upper_arm", "right_forearm"), ("left_upper_arm", "left_forearm"))
     base_radius: float = 0.2
@@ -58,11 +59,18 @@ PLAN_STEP = 0.01  # spacing of the solved points along the stroke
 ADDRESS_GAP = 0.005  # tip to ball while taking aim
 BACKSWING = 0.20
 FOLLOW_THROUGH = 0.10
+TIP_ON_CLOTH = "cue touches the cloth"
+EXTENSION_RADIUS = 0.0125
+EXTENSION_WEIGHT = 0.3  # kg per metre
 
 
 class RobotBody:
-    def __init__(self, table: GameTable, description: BodyDescription = BodyDescription()):
+    """extension: metres of tube pushed onto the end of the cue, as players do for a far cue ball.
+    Both hands then hold the cue that much further back, so the robot stands further back too."""
+
+    def __init__(self, table: GameTable, description: BodyDescription = BodyDescription(), extension: float = 0.0):
         self.table = table
+        self.extension = extension
         self.description = description
         self.model = self._build_model()
         self.data = mujoco.MjData(self.model)
@@ -89,6 +97,11 @@ class RobotBody:
 
     def _build_model(self) -> mujoco.MjModel:
         spec = mujoco.MjSpec.from_file(str(self.description.urdf))
+        if self.extension:
+            cue, butt = spec.body(self.description.cue_link), self.description.cue_butt
+            cue.pos = cue.pos + np.array([self.extension, 0, 0])  # the hand is on the tube, behind the cue
+            cue.add_geom(name="cue_extension", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[EXTENSION_RADIUS, 0, 0],
+                         fromto=[butt - self.extension, 0, 0, butt, 0, 0], mass=EXTENSION_WEIGHT * self.extension)
         half_x, half_y = self.table.length / 2, self.table.width / 2
         world = spec.worldbody
 
@@ -97,8 +110,8 @@ class RobotBody:
                            size=[s / 2 for s in size], rgba=colour)
 
         cloth, wood = [0.05, 0.45, 0.2, 1], [0.35, 0.2, 0.1, 1]
-        block("table_bed", [0, 0, BED_HEIGHT - 0.05], [2 * half_x, 2 * half_y, 0.1], cloth)
-        rail_z, rail_h = BED_HEIGHT + RAIL_HEIGHT / 2 - 0.05, RAIL_HEIGHT + 0.1
+        block("table_bed", [0, 0, self.table.cloth_height - 0.05], [2 * half_x, 2 * half_y, 0.1], cloth)
+        rail_z, rail_h = self.table.cloth_height + RAIL_HEIGHT / 2 - 0.05, RAIL_HEIGHT + 0.1
         for sign, side in ((1, "a"), (-1, "b")):
             block(f"table_end_{side}", [sign * (half_x + RAIL_WIDTH / 2), 0, rail_z],
                   [RAIL_WIDTH, 2 * (half_y + RAIL_WIDTH), rail_h], wood)
@@ -230,7 +243,8 @@ class RobotBody:
                 other = bodies[1] if bodies[0] == "world" else bodies[0]
                 if self._role(other) == "bridge_hand" and contact.dist > -HAND_GIVE:
                     continue  # the bridge hand rests on the cloth or the rail
-                return f"{other} hits the table"
+                bed = any(mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g) == "table_bed" for g in geoms)
+                return TIP_ON_CLOTH if bed and other == self.description.cue_link else f"{other} hits the table"
             # The hands are meant to touch the cue.
             if self.description.cue_link in bodies and any(self._role(b) for b in bodies):
                 continue
@@ -255,11 +269,13 @@ class RobotBody:
                 if angles is None:
                     return travels, solved, "the grip arm can't make the whole stroke"
                 solved[i] = angles
-        # Check the points and halfway between them. The cue ball is gone once it is struck.
+        # Check the points and halfway between them. Once it is struck the cue ball is gone, and
+        # the tip may brush the cloth, as a player's does after a low shot.
+        after_contact = (f"{self.description.cue_link} hits the {self.table.cue_ball} ball", TIP_ON_CLOTH)
         halfway = (solved[1:] + solved[:-1]) / 2
         for travel, angles in [*zip(travels, solved), *zip(travels[:-1] + PLAN_STEP / 2, halfway), (-ADDRESS_GAP, address)]:
             trouble = self.collision(angles)
-            if trouble and not (travel > 0 and trouble == f"{self.description.cue_link} hits the {self.table.cue_ball} ball"):
+            if trouble and not (travel > 0 and trouble in after_contact):
                 return travels, solved, trouble
         return travels, solved, None
 
@@ -277,8 +293,17 @@ class RobotBody:
         forward = np.array([math.cos(math.radians(aim)), math.sin(math.radians(aim))])
         left = np.array([-forward[1], forward[0]])
         for back in (0.7, 0.85, 0.55, 1.0, 0.4, 1.15):
+            back += self.extension
             for aside in (0.35, 0.45, 0.25, 0.55):
                 for turn in (-60, -40, -80, -20):
+                    x, y = pose.ball_centre[:2] - back * forward + aside * left
+                    if self._outside_table(x, y):
+                        yield (float(x), float(y), aim + turn)
+        # No room on that side (the cue lies along a rail): stand behind the cue, or across it.
+        for back in (1.0, 0.85, 1.15, 0.7):
+            back += self.extension
+            for aside in (0.1, -0.1, -0.25, -0.4):
+                for turn in (0, -25, 25):
                     x, y = pose.ball_centre[:2] - back * forward + aside * left
                     if self._outside_table(x, y):
                         yield (float(x), float(y), aim + turn)
@@ -290,18 +315,21 @@ class RobotBody:
         return angles
 
     def find_stance(self, pose: CuePose, table_state: TableState,
-                    extra_check: Callable[[Stance], str | None] | None = None) -> tuple[Stance | None, str]:
+                    extra_check: Callable[[Stance], str | None] | None = None,
+                    bases=None) -> tuple[Stance | None, str]:
         """Somewhere to stand from which the whole stroke can be made. Also says why not.
 
         extra_check can turn a stance down (by saying why), and the search carries on.
+        bases: only try standing at these spots.
         """
         d = self.description
         everything = (*d.waist, *d.grip_arm, *d.bridge_arm)
         self.set_balls(table_state)
         reason = "too far from the edge of the table"
-        for base in self._stances(pose):
+        bridge = pose.bridge - self.extension * pose.axis
+        for base in self._stances(pose) if bases is None else bases:
             self.place(base)
-            aim = dict(grip=(pose.tip(-ADDRESS_GAP), pose.axis), bridge=pose.bridge, iterations=80)
+            aim = dict(grip=(pose.tip(-ADDRESS_GAP), pose.axis), bridge=bridge, iterations=80)
             # Preferably with the bridge hand standing upright; any way up if that can't be done.
             address = self.solve(self._start_angles(), everything, hand_down=True, **aim)
             if address is None or self.collision(address):

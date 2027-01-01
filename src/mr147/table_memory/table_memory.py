@@ -47,6 +47,8 @@ class FrameCheck:
     table: TableState | None = None  # the table we now believe in (if accepted)
     potted: Counter = field(default_factory=Counter)  # colours potted since last frame
     view_request: ViewRequest | None = None  # what to look at again (if rejected)
+    came_back: Counter = field(default_factory=Counter)  # wrongly counted as potted before: plainly still there
+    never_there: Counter = field(default_factory=Counter)  # potted earlier: another ball had been taken for it
 
 
 @dataclass
@@ -54,6 +56,12 @@ class MemorySettings:
     min_confidence: float = 0.5
     off_table_slack: float = 0.01  # metres of measurement error we allow at the cushions
     duplicate_distance: float | None = None  # two balls this close = seen twice (default 0.85 ball widths)
+    # A ball we had counted as potted is seen, and the picture itself (not what memory expected) is
+    # at least this sure of its number: then memory was wrong, it had only been out of sight.
+    sure_it_is_back: float = 0.9
+    # A ball that hasn't moved, but is now read (at least this surely) as one we thought was gone.
+    sure_of_new_name: float = 0.6
+    not_moved: float = 0.015  # metres
     on_spot_tolerance: float = 0.015  # metres: how close a respotted colour must be
 
 
@@ -67,11 +75,13 @@ class TableMemory:
         self.history: list[TableState] = []
         self.pot_records: list[PotRecord] = []
         self.shots_played = 0
+        # Known to be on the table, but not found in the first look (hidden in the rack).
+        self.not_found_yet: Counter = Counter()
 
     # ---- questions ---------------------------------------------------------------
 
     def colours_on_table(self) -> Counter:
-        return self.table.count_by_colour() if self.table else Counter()
+        return self.table.count_by_colour() + self.not_found_yet if self.table else Counter()
 
     def in_play(self) -> list[str] | None:
         """Names of the balls that can still be on the table (with repeats), for vision.
@@ -81,7 +91,7 @@ class TableMemory:
         """
         if self.table is None:
             return list(self.balls.full_set.elements()) if self.balls.start_known else None
-        counts = Counter({str(k): v for k, v in self.table.count_by_colour().items()})
+        counts = Counter({str(k): v for k, v in self.colours_on_table().items()})
         for name in self.balls.spots:  # respotted colours can come back
             if name != self.balls.many:
                 counts[str(name)] = max(counts[str(name)], 1)
@@ -93,11 +103,19 @@ class TableMemory:
 
     # ---- updates -----------------------------------------------------------------
 
-    def first_look(self, frame: DetectionFrame, *, trust_camera: bool = False) -> FrameCheck:
-        """The first frame of the break. Any ball not seen counts as potted earlier."""
+    def first_look(self, frame: DetectionFrame, *, trust_camera: bool = False, racked: bool = False) -> FrameCheck:
+        """The first frame of the break. Any ball not seen counts as potted earlier.
+
+        racked: the balls are racked for the break, and the game says which ones (9-ball: 1 to 9).
+        A ball hidden behind the others is still there, and there is nothing to walk round for.
+        """
+        if racked and self.balls.start_known:
+            self._save(frame, Counter(), shot_number=0)
+            self.not_found_yet = self.balls.full_set - self.table.count_by_colour()
+            return FrameCheck(accepted=True, table=self.table)
         reasons, look_closer = self._problems_with_detections(frame)
         if reasons and not trust_camera:
-            return _reject(reasons, look_closer)
+            return _reject(reasons, look_closer, self._unclear(frame))
 
         already_gone = self.balls.full_set - _count_colours(frame)
 
@@ -121,14 +139,20 @@ class TableMemory:
                            something other than planned.
         """
         assert self.table is not None, "call first_look() before after_shot()"
-        reasons, look_closer = self._problems_with_detections(frame)
-
         before = self.colours_on_table()
         now = _count_colours(frame)
         potted = before - now  # Counter subtraction keeps only the positive part
 
         # Balls only ever leave the table.
         appeared = now - before
+        came_back = Counter({c: n for c, n in appeared.items() if self._plainly_there(frame, c)})
+        appeared -= came_back
+        # A ball that lies where another one lay is that same ball: it had the wrong name.
+        renamed = self._renamed(frame, appeared, potted) if self.balls.many is None else {}
+        came_back += Counter(renamed.keys())
+        appeared -= Counter(renamed.keys())
+        potted -= Counter(renamed.values())
+        reasons, look_closer = self._problems_with_detections(frame, came_back)
         for colour, count in appeared.items():
             reasons.append(f"{count} more {colour} than can be on the table")
             look_closer += [d.position for d in frame.detections if d.colour == colour]
@@ -149,11 +173,16 @@ class TableMemory:
                 look_closer += [self.table.positions[i] for i in self.table.ball_ids(colour)]
 
         if reasons and not trust_camera:
-            return _reject(reasons, look_closer, self.in_play())
+            return _reject(reasons, look_closer, self._unclear(frame, came_back), self.in_play())
 
         self.shots_played += 1
+        if trust_camera:
+            came_back += appeared
+        self.pot_records = [r for r in self.pot_records if not came_back[r.colour]]
+        never_there = Counter(renamed.values())
+        self.pot_records += [PotRecord(ball, self.shots_played) for ball in never_there]
         self._save(frame, potted, shot_number=self.shots_played)
-        return FrameCheck(accepted=True, table=self.table, potted=potted)
+        return FrameCheck(accepted=True, table=self.table, potted=potted, came_back=came_back, never_there=never_there)
 
     def refine(self, frame: DetectionFrame, max_move: float = 0.03) -> TableState:
         """Better positions from a closer look at a table that hasn't moved.
@@ -176,15 +205,38 @@ class TableMemory:
 
     # ---- helpers -----------------------------------------------------------------
 
-    def _problems_with_detections(self, frame: DetectionFrame) -> tuple[list[str], list[Position]]:
-        """Check each detection on its own. Returns (reasons, positions to look at)."""
+    def _plainly_there(self, frame: DetectionFrame, name: str) -> bool:
+        """Does the picture itself leave no doubt that this ball is on the table?"""
+        if self.balls.many is not None or not self.balls.is_known(name):
+            return False  # snooker: colours come back by the rules, reds can't be told apart
+        seen = [d for d in frame.detections if d.colour == name]
+        return len(seen) == 1 and dict(seen[0].alternatives).get(name, 0.0) >= self.settings.sure_it_is_back
+
+    def _renamed(self, frame: DetectionFrame, appeared: Counter, vanished: Counter) -> dict[str, str]:
+        """Right name -> wrong name, for balls that lie still and are now clearly read as another ball."""
+        found = {}
+        for d in frame.detections:
+            name, score = str(d.colour), dict(d.alternatives)
+            if not appeared[name] or score.get(name, 0.0) < self.settings.sure_of_new_name:
+                continue
+            for old in vanished:
+                spot = self.table.positions.get(str(old))
+                if spot is not None and distance(spot, d.position) < self.settings.not_moved:
+                    found[name] = str(old)
+        return found
+
+    def _problems_with_detections(self, frame: DetectionFrame,
+                                  came_back: Iterable[Colour | str] = ()) -> tuple[list[str], list[Position]]:
+        """Check each detection on its own. Returns (reasons, positions to look at).
+
+        came_back: names whose low confidence only says that memory didn't expect them."""
         s = self.settings
         reasons: list[str] = []
         look_closer: list[Position] = []
         detections = frame.detections
 
         for d in detections:
-            if d.confidence < s.min_confidence:
+            if d.confidence < s.min_confidence and d.colour not in came_back:
                 reasons.append(f"not sure about the {d.colour} (confidence {d.confidence:.2f})")
                 look_closer.append(d.position)
             if not self.balls.is_known(d.colour):
@@ -220,6 +272,11 @@ class TableMemory:
                 )
         return reasons, look_closer
 
+    def _unclear(self, frame: DetectionFrame, came_back: Iterable[Colour | str] = ()) -> list[Position]:
+        """Where the balls lie whose name isn't sure, least sure first."""
+        unsure = [d for d in frame.detections if d.confidence < self.settings.min_confidence and d.colour not in came_back]
+        return [d.position for d in sorted(unsure, key=lambda d: d.confidence)]
+
     def _is_on_its_spot(self, frame: DetectionFrame, colour: Colour | str) -> bool:
         """Is the colour back on a spot? Its own, or (snooker: when its own spot was taken)
         another colour's."""
@@ -244,12 +301,15 @@ class TableMemory:
     def _save(self, frame: DetectionFrame, potted: Counter, shot_number: int) -> None:
         self.table = TableState.from_detections(frame.detections, many=self.balls.many)
         self.history.append(self.table)
+        self.not_found_yet = Counter()
         for colour, count in potted.items():
             self.pot_records += [PotRecord(colour, shot_number)] * count
 
 
-def _reject(reasons: list[str], look_closer: list[Position], in_play: list[str] | None = None) -> FrameCheck:
-    request = ViewRequest(tuple(reasons), tuple(look_closer), tuple(in_play) if in_play is not None else None)
+def _reject(reasons: list[str], look_closer: list[Position], unclear: list[Position],
+            in_play: list[str] | None = None) -> FrameCheck:
+    request = ViewRequest(tuple(reasons), tuple(look_closer), tuple(unclear),
+                          tuple(in_play) if in_play is not None else None)
     return FrameCheck(accepted=False, view_request=request)
 
 

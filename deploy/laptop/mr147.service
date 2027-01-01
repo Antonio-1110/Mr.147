@@ -1,0 +1,9 @@
+# Passes visitors on to the demo, and leaves (taking the demo with it) after 10 minutes with none.
+[Unit]
+Description=Mr. 147 live demo: visitors
+BindsTo=mr147-demo.service
+After=mr147-demo.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=10min 127.0.0.1:8147

@@ -28,6 +28,7 @@ def main() -> None:
     ap.add_argument("--camera", default="rendered", help="'rendered' or a trained finder (.pt)")
     ap.add_argument("--reader", help="close-up number reader (.pt)")
     ap.add_argument("--old", action="store_true", help="the older eyes (play --no-sharp)")
+    ap.add_argument("--helpers", type=int, default=0, help="see play --helpers; 0 when several of these run at once")
     ap.add_argument("--out", type=Path, default=Path("results/score-eyes.jsonl"))
     args = ap.parse_args()
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +57,7 @@ def main() -> None:
         hit(self, shot)
 
     PoolRobot.run_rack, SimulatedPoolTable.play = watched_run_rack, watched_hit
-    options = ["--camera", args.camera, "--keep-going-after-break"]
+    options = ["--camera", args.camera, "--keep-going-after-break", "--helpers", str(args.helpers)]
     options += ["--reader", args.reader] if args.reader else []
     options += ["--no-sharp"] if args.old else []
     started = time.time()

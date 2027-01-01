@@ -31,7 +31,8 @@ import random
 import time
 from pathlib import Path
 
-from mr147.physics import PhysicsSimulator
+from mr147.physics import PhysicsSimulator, SimulatorWithHelpers
+from mr147.physics.helpers import usual_helpers
 from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import GAMES as RULES
 from mr147.pool.break_shot import TEMPLATE_GAP, BreakPlanner, BreakSettings
@@ -48,6 +49,23 @@ GAMES = {
     "eight": ("8-ball", "eight", "american"),
     "chinese": ("Chinese 8-ball", "chinese", "chinese"),
 }
+# Games that play with PlannerSettings.forgiving when the arm is a little off. The standard
+# test (mr147.benchmark.pool_suite) uses this too, so it always scores what the robot plays.
+FORGIVING_GAMES = ("nine",)
+
+NAMES = {"nine": range(1, 10), "ten": range(1, 11)}  # the balls a game uses, if not all 15
+
+
+def wrong_ball_first(table: SimulatedPoolTable, shot_list: list[str]) -> str | None:
+    """9-ball and 10-ball: did a shot really hit another ball than the lowest one first?
+
+    The robot goes by what its camera saw. This checks its run against the simulator, so that
+    a misread ball can't pass as a cleared rack. Push outs may hit anything.
+    """
+    for n, (lowest, hit) in enumerate(table.first_hits[1:]):  # [0] is the break
+        if n < len(shot_list) and shot_list[n] != "push" and hit != lowest:
+            return f"shot {n + 2} hit the {hit or 'cushion'} first, but the {lowest} was still on the table"
+    return None
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -78,11 +96,20 @@ def main(argv: list[str] | None = None) -> None:
                         help="with arm error: pick shots whose whole landing area leaves an easy next pot, from more "
                              "speeds and side spins (default: on for 9-ball, the only game it was measured on; "
                              "never used with --perfect-hardware)")
+    parser.add_argument("--helpers", type=int,
+                        help="programs that help to simulate shots, for faster planning with the same choices "
+                             "(default: one per core but one; 0 = none, e.g. when several of these run at once)")
     parser.add_argument("--quick", action="store_true", help="smaller search: faster but weaker")
-    parser.add_argument("--camera", default="simple", help="simple, rendered, or a YOLO finder (.pt)")
+    parser.add_argument("--camera", help="simple (default), rendered (default with --live), or a YOLO finder (.pt)")
     parser.add_argument("--reader", help="close-up number reader (.pt), with --camera FILE.pt")
     parser.add_argument("--ball-set", choices=("modern", "traditional"), default="modern", help="the hall's ball colours")
     parser.add_argument("--replay", type=Path, help="write a replay page of the rack (.html; one per rack with --racks)")
+    parser.add_argument("--live", action="store_true",
+                        help="watch the robot play as it happens, in your browser, with a button for a new rack; "
+                             "includes --body and --keep-going-after-break")
+    parser.add_argument("--body", action="store_true",
+                        help="with --replay: the simulated two-armed robot swings the cue wherever it can reach, and the "
+                             "page shows it in 3D (needs `uv sync --extra robot`)")
     parser.add_argument("--combinations", action=argparse.BooleanOptionalAction, default=True,
                         help="9-ball and 10-ball: also plan combination shots (default on)")
     parser.add_argument("--banks", action=argparse.BooleanOptionalAction, default=True,
@@ -129,6 +156,13 @@ def main(argv: list[str] | None = None) -> None:
                         help="head camera: one look, then pictures while getting down, positions read off the "
                              "picture's edges (default); --no-sharp: looks from both ends, positions from the boxes")
     args = parser.parse_args(argv)
+    if args.live:
+        if args.replay or args.show_plans or args.racks > 1:
+            parser.error("--live plays rack after rack by itself: leave out --replay, --show-plans and --racks")
+        args.body = args.keep_going_after_break = True
+    args.camera = args.camera or ("rendered" if args.live else "simple")
+    if args.body and not args.live and (not args.replay or args.show_plans):
+        parser.error("--body needs --replay or --live, and can't be combined with --show-plans")
     if args.side_rail_break and args.game != "nine":
         parser.error("--side-rail-break is a 9-ball break")
     if args.middle_pocket_break and args.game != "nine":
@@ -160,7 +194,8 @@ def main(argv: list[str] | None = None) -> None:
         corner_mm, middle_mm = (float(v) for v in args.pockets.split(","))
         game_table = with_pockets(game_table, corner_mm / 1000, middle_mm / 1000)
         name += f" ({corner_mm:g} mm corners, {middle_mm:g} mm middles)"
-    physics = PhysicsSimulator(game_table)
+    helpers = usual_helpers() if args.helpers is None else args.helpers
+    physics = SimulatorWithHelpers(game_table, helpers) if helpers > 0 else PhysicsSimulator(game_table)
     if args.table and args.table != own_table:
         name += f" on a {args.table} table"
     rack = RULES[rules][1]
@@ -168,8 +203,19 @@ def main(argv: list[str] | None = None) -> None:
     results = []
     real_rules = 0  # Chinese 8-ball: cleared, and the break itself kept the turn
     renderer = None
-    for seed in range(args.seed, args.seed + args.racks):
-        forgiving = args.game == "nine" if args.forgiving is None else args.forgiving
+    show, seeds = None, range(args.seed, args.seed + args.racks)
+    if args.live:
+        import webbrowser
+
+        from mr147.pool.live import LiveShow, NewRackAsked, serve
+
+        show = LiveShow(racks_before=int(time.time()))
+        seeds = show.racks(args.seed)
+        address = f"http://127.0.0.1:{serve(show).server_address[1]}/"
+        print(f"live at {address}  (Ctrl+C to stop)")
+        webbrowser.open(address)
+    for seed in seeds:
+        forgiving = args.game in FORGIVING_GAMES if args.forgiving is None else args.forgiving
         make_settings = PlannerSettings.forgiving if forgiving and not args.perfect_hardware else PlannerSettings
         settings = make_settings(
             uncertainty=Uncertainty(cue_arm=plan_arm, camera_error_m=plan_camera_m), random_seed=seed,
@@ -207,20 +253,24 @@ def main(argv: list[str] | None = None) -> None:
 
                 renderer = Renderer(1280, 720, seed=seed)
             vision = robot_eyes(table, args.camera, args.reader, args.ball_set, seed=seed, renderer=renderer,
-                                game_table=physics.table, sharp=args.sharp)
+                                game_table=physics.table, sharp=args.sharp, names_in_game=NAMES.get(rules))
         if args.show_plans:
             from mr147.shot_planner.plan_viewer import PlanRecorder
 
             recorder = PlanRecorder(physics, f"{name}, rack {seed}")
             planner, cue_arm = recorder.watch_planner(planner), recorder.watch_cue_arm(table)
         timeline = None
-        if args.replay:
+        if args.replay or show:
             from mr147.pool.replay import Timeline
 
             camera = "head camera" if args.camera != "simple" else "simple camera"
             timeline = Timeline(physics, f"Mr. 147 plays {name}: rack {seed}, {camera}", args.ball_set)
             planner, vision = timeline.watch_planner(planner), timeline.watch_eyes(vision)
             cue_arm = hand = timeline.watch_table(table) if cue_arm is table else cue_arm
+            if args.body:
+                body_arm = cue_arm = timeline.with_body(cue_arm, lambda table=table: table.true_table)
+            if show:
+                show.start(timeline)
         if rules == "chinese":  # one fixed break, legal under the heyball rules
             break_settings = BreakSettings(style="chinese", rack_gap=args.rack_gap)
         elif args.display_break:
@@ -233,13 +283,20 @@ def main(argv: list[str] | None = None) -> None:
             break_settings = BreakSettings(style=f"{rules}_ball", rack_gap=args.rack_gap)
         else:
             break_settings = BreakSettings(aim_for="safe" if args.safe_break else "pot")
-        robot = PoolRobot(vision, cue_arm, hand, planner, rules, BreakPlanner(physics, rules, break_settings, cue_arm=arm),
+        break_planner = BreakPlanner(physics, rules, break_settings, cue_arm=arm)
+        if timeline is not None:
+            break_planner = timeline.watch_break_planner(break_planner)
+        robot = PoolRobot(vision, cue_arm, hand, planner, rules, break_planner,
                           line_up=args.camera != "simple", keep_going_after_break=args.keep_going_after_break,
                           push_out_if_better_by=None if args.push_out_if_better_by < 0 else args.push_out_if_better_by,
                           in_order=args.in_order, re_aim_break=place_error_mm > 0)
         started = time.time()
         try:
             report = robot.run_rack(rng=random.Random(seed))
+        except Exception as stop:
+            if show and isinstance(stop, NewRackAsked):
+                continue
+            raise
         finally:
             if recorder is not None:
                 page = args.show_plans
@@ -248,13 +305,22 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"shot plans: {recorder.write(page)}")
         if report.won and last_ball in table.true_table.positions:  # never let a vision mistake pass as a cleared rack
             report.won, report.note = False, f"robot thought the {last_ball} dropped, but it is still on the table"
+        if report.won and rules in NAMES:
+            foul = wrong_ball_first(table, report.shot_list)
+            if foul:
+                report.won, report.note = False, f"foul the robot didn't notice: {foul}"
         if timeline is not None:
             page = args.replay
-            if args.racks > 1:
+            if page and args.racks > 1:
                 page = page.with_name(f"{page.stem}-rack{seed}{page.suffix or '.html'}")
             summary = (f"Cleared: {report.balls_potted} balls in {report.shots} shots" if report.won
                        else f"Stopped after {report.balls_potted} balls in {report.shots} shots ({report.note})")
-            print(f"replay: {timeline.write(page, summary)}")
+            if args.body:
+                print(f"the robot's motors played {body_arm.reached} of {body_arm.shots} shots, and it acted out {body_arm.acted} more")
+            if show:
+                show.finish(summary)
+            else:
+                print(f"replay: {timeline.write(page, summary)}")
         results.append(report)
         points = break_points(table.first_result)
         real_rules += report.won and report.break_result == "potted" and points >= BREAK_POINTS_NEEDED

@@ -38,6 +38,20 @@ A simple two-armed robot plays a planned snooker shot in the MuJoCo simulator:
     uv run --extra robot python -m mr147.robot_body.play_one_shot
     uv run --extra robot python -m mr147.robot_body.play_one_shot --pictures out/   # see it
 
+A whole rack in 3D, in your browser: the head camera looks, the planner picks, and the robot
+swings every shot it can reach (a loose cue plays the others). The page loads three.js from
+the internet; without it you still get the view from above.
+
+    uv run --extra robot python -m mr147.pool.play --seed 0 --camera rendered --body --replay outputs/demo.html
+
+Or watch it live, as the simulator works it out, with a button for a new rack. On Windows,
+double-click `live-demo.bat` (it uses your trained models in `models/`). Anywhere:
+
+    uv run --extra robot python -m mr147.pool.play --live
+
+To keep it ready on a home Linux server, starting only when someone opens the page, see
+`deploy/laptop/README.md`.
+
 The planner never sees the robot. It says what the cue must do (direction, speed,
 tip position, cue tilt) and `mr147/robot_body` works out how this robot does it.
 The robot is described in `robot_body/two_arm.urdf`. The layer above only relies on
@@ -349,3 +363,81 @@ what really happened with the arm's error:
 **Precision is the hard part.** Over a metre, 0.1 degrees of aim error or 1-2 mm
 of camera error turns a pot into a miss. Tell the planner how precise the real
 hardware is (`Uncertainty`) so it picks shots that still go in.
+
+## Is the planner getting better? The benchmark
+
+Every planner change gets the same test: the same starting tables, the same arm
+and camera error, the same random draws. Each table is played through the real
+robot loop (look, plan, shoot, check) until the break ends, and scored.
+
+    uv run mr147-bench run --suite quick --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/baseline-main-quick.json benchmarks/my-change.json
+    uv run mr147-bench branches main my-branch --suite quick     # both branches, side by side
+    uv run mr147-bench show benchmarks/baseline-main-quick.json
+    uv run mr147-bench list
+
+| Suite | Tables | Error levels | Time on 4 cores |
+|---|---|---|---|
+| `quick` | 2 of each kind (10) | perfect, realistic | about 7 minutes |
+| `full` | 6 of each kind (30) | perfect, realistic, rough | about 25 minutes |
+
+Kinds of table: `break_off` (15 reds after a simulated break-off, tied up),
+`open15` and `open6` (reds spread out), `break_off6` (a break-off table with 6
+reds left in their clusters), `colours` (no reds). Error levels: `perfect` (no
+error: what the planner can do in theory), `realistic` (0.08 deg aim, 3% speed,
+1 mm camera, the same as `mr147.snooker.play`), `rough` (twice that). The planner
+is always told the level's numbers. `--planner quick` uses the smaller search of
+`play --quick` (about 4 times faster, weaker); only compare runs with the same
+planner setting.
+
+What it reports, overall and per error level (the results file also has each kind
+of table, every frame and every shot):
+
+- **clearance rate**: share of tables cleared completely
+- **mean, median and max break**, and **share of max break** (score over the best
+  possible from that table, so a 6-red table counts as much as a 15-red one)
+- **pot rate**: share of planned shots that potted the ball on, next to the
+  **planner's predicted chance** for them (if the prediction is well above the
+  pot rate, the stress test is too kind)
+- **position error**: how far the cue ball stopped from where the plan said
+  (median and 90th percentile, on shots that potted)
+- **fallback shots**: share of banks, kicks and multi-cushion routes, and how
+  often they went in
+- **plan time** per shot, and **endings**: missed, wrong ball, cue ball potted,
+  no plan (nothing pottable), cleared
+
+`compare` lines up two runs table by table. Once two planners choose differently
+on a table, the luck after that differs too, so it gives the change with a 95%
+range and says "more than luck" only when the range stays on one side of zero.
+It warns when the two runs used different suites or planner settings, or were run
+with uncommitted changes.
+
+Never change a kind of table or a suite once results exist for it: old results
+would stop being comparable. Add a new kind or suite instead.
+
+### The standard pool test
+
+One command scores the planner on 9-ball, 10-ball and Chinese 8-ball and prints a scorecard:
+
+    uv run mr147-bench pool --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/pool-baseline.json benchmarks/my-change.json
+    uv run mr147-bench pool-branches main my-branch       # both branches, side by side
+
+The score is the chance of clearing the table from after the break (how `pool.clear_chance`
+works it out is explained there). Next to it stands how much of the table the robot gets through
+before its first failure, which still moves where clears are near 0. Everything except the planner is fixed, so scores from
+different days compare:
+
+| Fixed | To |
+|---|---|
+| Tables | 60 per game, saved as the break left them (`benchmark/pool_tables.json`) |
+| Arm error | 0.03 deg of aim, 2% of speed, 0.01 ball radii of tip (`--arm tough`: 0.044 deg) |
+| Ball positions | 0.5 mm off |
+| Pockets | American 115.9 / 128.6 mm; Chinese 85 / 90 mm (a guess until a real table is measured) |
+
+`--suite quick` plays the first 20 tables of each game, for a first look; `--games nine ten` picks
+games. Tune a planner on `--tables practice`, another 60 per game, and keep the test tables for
+the final score. `--set NAME=VALUE` tries a planner setting without changing code. If the simulator
+itself changed between two runs, `compare` says so: then score the older planner again.
+
+The planner plays each game with the settings the robot uses (`FORGIVING_GAMES` in `pool/play.py`).

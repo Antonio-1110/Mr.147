@@ -29,7 +29,7 @@ from mr147.pool.eight_ball import EightBallGame
 from mr147.pool.nine_ball import NineBallGame
 from mr147.pool.shot import ShotOutcome
 from mr147.pool.shot_goals import eight_ball_goal, eight_ball_goals_by_group, nine_ball_goal, ten_ball_goal
-from mr147.pool.table import HEAD_SPOT, Position, distance, respot_position
+from mr147.pool.table import Position, distance, free_head_spot, respot_position
 from mr147.pool.ten_ball import TenBallGame
 from mr147.shot_planner import ShotPlanner
 from mr147.table_memory import NINE_BALL_BALLS, POOL_BALLS, TEN_BALL_BALLS, FrameCheck, TableMemory
@@ -98,6 +98,7 @@ class PoolRobot:
         # After placing the cue ball for the break, look where it really lies and aim from there.
         self.re_aim_break = re_aim_break
         self._hand_in_kitchen = False
+        self.looks_for_vanished = 2  # extra looks after the break for balls that seem to be gone
         self.memory = TableMemory(balls={"nine": NINE_BALL_BALLS, "ten": TEN_BALL_BALLS}.get(game, POOL_BALLS))
         self.game = GAMES[game][0]()
         self.balls_potted = 0
@@ -107,7 +108,7 @@ class PoolRobot:
     def run_rack(self, max_shots: int = 30, rng: random.Random | None = None) -> RunReport:
         """Break and try to clear the table. Returns how it went."""
         rng = rng or random.Random(0)
-        self._look(first=True)
+        self._look(first=True, racked=True)
 
         plan = self.break_planner.plan(rng)
         log.info(
@@ -127,6 +128,20 @@ class PoolRobot:
             self._carry_on_after_break(scratched)
             note = None
 
+        return self._run_out(note, max_shots, break_result, balls_on_break)
+
+    def run_from(self, scratched: bool = False, max_shots: int = 30) -> RunReport:
+        """Clear a table as a break left it (the robot has not seen the break itself).
+
+        scratched: the cue ball is in hand behind the head string.
+        """
+        self._look(first=True)
+        self.game.on_table = {number_of(str(b)) for b in self.memory.table.positions if b != "white"}
+        self.game.is_break = False
+        self._carry_on_after_break(scratched)
+        return self._run_out(None, max_shots)
+
+    def _run_out(self, note: str | None, max_shots: int, break_result: str = "", balls_on_break: int = 0) -> RunReport:
         while note is None and self.shots < max_shots:
             note = self._play_one_shot()
         report = RunReport(self.balls_potted, self.shots, self.game.winner == 0, note or "shot limit",
@@ -188,13 +203,15 @@ class PoolRobot:
 
     def _play_one_shot(self) -> str | None:
         table = self.memory.table
+        if not self.game.on_table:
+            return "every ball the robot knows of is gone"  # it lost track of one
         goal = self._goal()
         placed = None
         if self._hand_in_kitchen:  # scratched on the break: cue ball goes behind the head string
             self._hand_in_kitchen = False
             placed = self._place_and_plan(table, goal, behind_head_string=True)
             if placed is None:  # nothing to pot from there: put it on the head spot and push out
-                self.hand.place_ball("white", HEAD_SPOT)
+                self.hand.place_ball("white", free_head_spot([p for b, p in table.positions.items() if b != "white"]))
                 self._look(first=False)
                 table = self.memory.table
             elif isinstance(self.game, NineBallGame):
@@ -208,6 +225,8 @@ class PoolRobot:
                 return "ball in hand, but no pot anywhere"
             spot, plan = placed
             self.hand.place_ball("white", spot)
+        elif "white" not in table.positions:
+            return "can't find the cue ball"
         else:
             if self._choosing_group():
                 plan = self.planner.plan_between(table, eight_ball_goals_by_group(self.game))
@@ -231,18 +250,18 @@ class PoolRobot:
         what = describe(number_of(plan.target))
         if plan.combination_onto:
             what = f"combination: {what} onto the {describe(number_of(plan.combination_onto))}"
-        elif plan.kind in ("bank", "kick"):
-            what = f"{plan.kind}: {what}"
+        elif plan.kind == "kick" or plan.off_a_cushion:
+            what = f"{'kick' if plan.kind == 'kick' else 'bank'}: {what}"
         log.info(
             "shot %d: %s into pocket %d  goes in %.0f%%  next ball there %.0f%% (pot chance %.0f%%)%s",
-            self.shots + 1, what, plan.pocket,
+            self.shots + 1, what, plan.drops_in,
             100 * plan.chance_of_potting, 100 * plan.chance_break_continues, 100 * plan.position_quality,
             "" if plan.two_ahead is None else f"  two ahead {100 * plan.two_ahead:.0f}%",
         )
-        self.shot_list.append(f"{number_of(plan.target)}->{plan.pocket}")
+        self.shot_list.append(f"{number_of(plan.target)}->{plan.drops_in}")
         self.cue_arm.play(plan.shot)
         return self._after_shot(
-            first_ball_hit=number_of(plan.target), aimed_pocket=plan.pocket, is_break=False, meant_to_pot=plan.potted_ball
+            first_ball_hit=number_of(plan.target), aimed_pocket=plan.drops_in, is_break=False, meant_to_pot=plan.potted_ball
         )
 
     def _push_out(self, goal, why: str = "no pot after the break") -> str | None:
@@ -265,6 +284,7 @@ class PoolRobot:
             self.hand.place_ball(ball_id(ball), spot)
             self._look(first=False)
         self.balls_potted += len([b for b in potted if b not in (CUE_BALL,) + self.game.respot])
+        self.balls_potted -= self._put_back_in_the_game(check)
         if self.game.last_foul:
             return f"foul: {self.game.last_foul}"
         return None
@@ -279,7 +299,7 @@ class PoolRobot:
         balls = ["white", plan.target] + ([plan.combination_onto] if plan.combination_onto else [])
         spots = tuple(table.positions[b] for b in balls if b in table.positions)
         frame = self.vision.request_better_view(
-            ViewRequest(("lining up the shot",), spots, tuple(self.memory.in_play() or ()))
+            ViewRequest(("lining up the shot",), spots, in_play=tuple(self.memory.in_play() or ()))
         )
         refined = self.memory.refine(frame)
         return self.planner.plan_for(refined, goal)
@@ -312,7 +332,7 @@ class PoolRobot:
             self.hand.place_ball(ball_id(ball), spot)
             self._look(first=False)  # memory sees it come back (not counted as a pot)
             object_balls.remove(ball)
-        self.balls_potted += len(object_balls)
+        self.balls_potted += len(object_balls) - self._put_back_in_the_game(check)
         if self.game.is_over:
             return self.game.why_over
         if self.game.last_foul:
@@ -323,10 +343,35 @@ class PoolRobot:
 
     # ---- looking -----------------------------------------------------------------------
 
-    def _look(self, first: bool, meant_to_pot: str | None = None, pocket: Position | None = None) -> FrameCheck:
+    def _put_back_in_the_game(self, check: FrameCheck) -> int:
+        """Balls we had wrongly counted as potted must be played after all, and a ball that another
+        one was taken for is gone. Returns how many more there are to play than we thought."""
+        balls = [number_of(str(b)) for b in check.came_back if str(b) != "white"]
+        if balls:
+            log.info("not potted after all: %s", ", ".join(describe(b) for b in balls))
+        self.game.on_table.update(balls)
+        gone = {number_of(str(b)) for b in check.never_there if str(b) != "white"}
+        self.game.on_table -= gone
+        return len(balls) - len(gone)
+
+    def _check_what_vanished(self, frame: DetectionFrame) -> DetectionFrame:
+        """After a break or a push out any ball may have dropped, so memory can't tell a potted ball
+        from one that is out of sight. Before believing a ball is gone, look where it could hide."""
+        hidden_places = getattr(self.vision, "hidden_places", None)
+        for _ in range(self.looks_for_vanished):
+            gone = Counter(self.memory.in_play()) - Counter(str(d.colour) for d in frame.detections)
+            places = hidden_places() if hidden_places is not None and gone else ()
+            if not places:
+                break
+            reason = f"did the {', '.join(sorted(gone))} drop, or is it hidden?"
+            frame = self.vision.request_better_view(ViewRequest((reason,), places, in_play=tuple(self.memory.in_play())))
+        return frame
+
+    def _look(self, first: bool, meant_to_pot: str | None = None, pocket: Position | None = None,
+              racked: bool = False) -> FrameCheck:
         def check(frame: DetectionFrame, trust: bool) -> FrameCheck:
             if first:
-                return self.memory.first_look(frame, trust_camera=trust)
+                return self.memory.first_look(frame, trust_camera=trust, racked=racked)
             # Told what the shot meant to pot, memory asks for a closer look when any other
             # ball vanished (it may only be hidden), instead of counting it as potted.
             planned = [meant_to_pot] if meant_to_pot is not None else None
@@ -336,8 +381,10 @@ class PoolRobot:
         if meant_to_pot is not None and pocket is not None and meant_to_pot not in {str(d.colour) for d in frame.detections}:
             # Like a player: walk over and check it really dropped (a ball hanging in the
             # jaws can hide behind the rail from further away).
-            request = ViewRequest((f"did the {meant_to_pot} drop?",), (pocket,), tuple(self.memory.in_play() or ()))
+            request = ViewRequest((f"did the {meant_to_pot} drop?",), (pocket,), in_play=tuple(self.memory.in_play() or ()))
             frame = self.vision.request_better_view(request)
+        elif not first and meant_to_pot is None:
+            frame = self._check_what_vanished(frame)
         for _ in range(self.better_views_before_giving_up):
             result = check(frame, False)
             if result.accepted:
