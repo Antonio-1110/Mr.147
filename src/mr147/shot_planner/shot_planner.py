@@ -202,6 +202,12 @@ class PlannerSettings:
     landing_shortlist: int = 30
     landing_per_pot_option: int = 8
     landing_finalists: int = 10
+    # Fine-tune the best few of those before the stress test: the same pot a little softer or
+    # harder, with a little more or less follow and side, as long as the landing area gets better.
+    # (The first search tries a coarse grid, so the cue ball's stops lie far apart.)
+    refine_shots: int = 0  # how many of the best shots to fine-tune; 0 switches it off
+    refine_rounds: int = 2  # each with half the step of the one before
+    refine_steps: tuple[float, float, float] = (0.15, 0.12, 0.15)  # share of the speed, height, side
     # With arm error too: try push outs in more directions and speeds, that may roll into balls,
     # replay the best ones with arm error, and if no spot leaves a direct pot look for a real
     # shot of any kind (bank, kick, combination). A perfect arm always does all this.
@@ -1302,7 +1308,38 @@ class ShotPlanner:
         landed = [(self._stress_test(table, c, goal, random.Random(s.random_seed), s.landing_replays, retune=False).score, c)
                   for c in shortlist]
         landed.sort(key=lambda pair: pair[0], reverse=True)
+        if s.refine_shots:
+            landed = self._refine(table, landed, goal)
         return [c for _, c in landed[: s.landing_finalists]]
+
+    def _refine(self, table: TableState, landed: list[tuple[float, _Candidate]], goal: ShotGoal,
+                ) -> list[tuple[float, _Candidate]]:
+        """Fine-tune the best few shots (see refine_shots). Returns `landed` with these replaced."""
+        s = self.settings
+        best = landed[: s.refine_shots]
+        for round_number in range(s.refine_rounds):
+            d_speed, d_height, d_side = (step / 2 ** round_number for step in s.refine_steps)
+            tries = []
+            for i, (_, c) in enumerate(best):
+                shot = c.shot
+                around = [replace(shot, speed=shot.speed * f) for f in (1 - d_speed, 1 / (1 - d_speed))]
+                around += [replace(shot, height=shot.height + d) for d in (-d_height, d_height)]
+                around += [replace(shot, side=shot.side + d) for d in (-d_side, d_side)]
+                tries += [(i, c.pot, near) for near in around if math.hypot(near.height, near.side) <= 0.6]
+            self._tune_ahead([(table, pot, near) for _, pot, near in tries])
+            found = []
+            for i, pot, near in tries:
+                direction = self._tune_aim(table, pot, near)
+                c = None if direction is None else self._try_shot(table, pot, replace(near, direction_deg=direction), goal)
+                if c is not None:
+                    found.append((i, c))
+            self._replay_ahead(table, [c.shot for _, c in found], None, s.landing_replays)
+            for i, c in found:
+                score = self._stress_test(
+                    table, c, goal, random.Random(s.random_seed), s.landing_replays, retune=False).score
+                if score > best[i][0]:
+                    best[i] = (score, c)
+        return sorted(best + landed[s.refine_shots:], key=lambda pair: pair[0], reverse=True)
 
     def _quick_chance(self, table: TableState, pot: PotOption) -> float:
         """The chance of a direct pot from geometry alone (1 for kinds geometry can't judge)."""
