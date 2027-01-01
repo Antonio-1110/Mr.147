@@ -8,7 +8,7 @@ from mr147.pool.shot_goals import nine_ball_goal
 from mr147.pool.table import POOL_TABLE
 from mr147.shot_planner import PlannerSettings, ShotPlanner
 from mr147.shot_planner import pot_geometry as geo
-from mr147.shot_planner.pocket_window import PocketWindows, pot_chance
+from mr147.shot_planner.pocket_window import PocketWindows, full_pot_chance, pot_chance
 from mr147.shot_planner.uncertainty import CueArmError, Uncertainty
 from mr147.table_memory import TableState
 
@@ -121,3 +121,16 @@ def test_ball_near_a_cushion_still_has_a_way_in():
     cue = (ball[0] - 0.3 * math.cos(a), ball[1] - 0.3 * math.sin(a))
     result = physics.simulate(TableState({"5": ball, "white": cue}), Shot(window.direction_deg, 1.5))
     assert "5" in result.potted_ball_ids
+
+
+def test_full_pot_chance_counts_the_roll_to_the_pocket_and_the_speed():
+    def chance(cut=10, cue=1.0, half=2.0, roll=0.5, speed=1.3, aim=0.03, camera=0.00025, corner=0.1016):
+        return full_pot_chance(cut, cue, half, roll, speed, aim, camera, POOL_TABLE.ball_diameter, corner)
+
+    assert chance(roll=2.0) < chance(roll=0.5) and chance(speed=3.0) < chance(speed=0.9)
+    assert chance(cue=2.0) < chance() and chance(cut=65) < chance() and chance(half=0.5) < chance()
+    assert chance(aim=0.0, camera=0.0) == 1.0  # a perfect arm and eyes never miss
+    assert chance(roll=5.0, speed=9.0, half=0.0) >= 0.0
+    # the long pots the older formula was far too sure of
+    old = pot_chance(20, 1.0, 1.0, 0.03, 0.00025, POOL_TABLE.ball_diameter)
+    assert chance(cut=20, half=1.0, roll=2.0, speed=3.0, corner=0.1159) < old - 0.05

@@ -64,7 +64,7 @@ from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator, ShotResult
 from mr147.shot_planner import escape_routes, pot_geometry
 from mr147.shot_planner.escape_routes import EscapeOption
-from mr147.shot_planner.pocket_window import PocketWindows
+from mr147.shot_planner.pocket_window import SOFT_SPEED, PocketWindows
 from mr147.shot_planner.pot_geometry import PotOption
 from mr147.shot_planner.shot_goal import ShotGoal
 from mr147.shot_planner.table_openness import ball_is_tied_up, table_openness
@@ -163,6 +163,9 @@ class PlannerSettings:
     three_ahead_weight: float = 1.0  # as two_ahead_weight, for the three-ahead value
     # The quick searches inside it stop at the first shot this good: most next shots are easy.
     three_ahead_good_enough: float = 0.98
+    # Judge the pots after this one by distance to the pocket and cue speed as well
+    # (pocket_window.full_pot_chance). Only on tables with angled pool jaws.
+    full_pot_chance: bool = False
 
     # Perfect arm: the simulation comes true exactly, so there is nothing to stress test
     # (every replay would be the same). The arm and camera error in `uncertainty` are then
@@ -732,10 +735,11 @@ class ShotPlanner:
         pots = pot_geometry.all_pot_options(table, goal.targets, self.physics.pockets, game, self.windows)
         best, found = 0.0, None
         for pot in pots[: s.two_ahead_pots]:
-            chance = pot_geometry.pot_option_chance(pot, table, game, u.cue_arm.direction_deg, u.camera_error_m)
-            if chance <= best:  # can't beat what we have, whatever position it leaves
-                continue
             for speed in s.two_ahead_speeds or s.speeds:
+                chance = pot_geometry.pot_option_chance(
+                    pot, table, game, u.cue_arm.direction_deg, u.camera_error_m, self._at_speed(speed))
+                if chance <= best:  # can't beat what we have, whatever position it leaves
+                    continue
                 direction = self._tune_aim(table, pot, Shot(pot.aim_direction_deg, speed))
                 if direction is None:
                     continue
@@ -1180,9 +1184,14 @@ class ShotPlanner:
         if self.windows is not None and self.settings.position_from_chance:
             u = self.settings.uncertainty
             return pot_geometry.next_pot_chance(table_after, next_targets, self.physics.pockets, self.physics.table,
-                                                self.windows, u.cue_arm.direction_deg, u.camera_error_m)
+                                                self.windows, u.cue_arm.direction_deg, u.camera_error_m,
+                                                self._at_speed(SOFT_SPEED))
         return pot_geometry.next_pot_ease(table_after, next_targets, self.physics.pockets, self.physics.table,
                                           self.windows)
+
+    def _at_speed(self, speed: float) -> float | None:
+        """The cue speed to judge a pot at; None: judge it without (see PlannerSettings.full_pot_chance)."""
+        return speed if self.settings.full_pot_chance else None
 
     def _openness(self, table_after: TableState, goal: ShotGoal) -> float:
         if goal.balls_to_clear is None:

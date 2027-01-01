@@ -67,13 +67,45 @@ def pot_chance(cut_deg: float, cue_to_ghost: float, half_width_deg: float, aim_e
     error moves the contact point too. The ball drops while it stays inside the window.
     """
     scale, extra_tolerance = chance_fit(corner_opening)
+    spread = scale * _object_ball_spread(cut_deg, cue_to_ghost, aim_error_deg, camera_error_m, ball_diameter)
+    return _share_inside(math.radians(half_width_deg) + extra_tolerance, spread)
+
+
+# The same, but knowing how far the ball has to roll into the pocket and how hard the cue hits.
+# pot_chance leaves both out and takes long or hard pots for far easier than they are (at 0.03 deg,
+# 2% speed and 0.25 mm): balls 1.3-2.5 m from a 115.9 mm pocket went in 86% of the time, not the 98%
+# it says. Fitted 2027-01-01 on simulated single pots at 0.6-3 m/s: 3250 (101.6 mm) and 1797 (115.9 mm).
+# (corner opening, error scale, extra tolerance, spread the arm adds at any distance,
+#  tolerance lost per m/s above 1.3, tolerance lost per metre the ball rolls), angles in radians
+FULL_CHANCE_FITS = ((0.1016, 2.935, 0.0743, 0.0238, 0.0071, 0.0185),
+                    (0.1159, 4.451, 0.1592, 0.0441, 0.0106, 0.0364))
+SOFT_SPEED = 1.3  # m/s, cue speed of an ordinary soft pot
+FITTED_AIM_ERROR_DEG = 0.03
+
+
+def full_pot_chance(cut_deg: float, cue_to_ghost: float, half_width_deg: float, to_pocket: float, speed: float,
+                    aim_error_deg: float, camera_error_m: float, ball_diameter: float, corner_opening: float) -> float:
+    """pot_chance for a ball `to_pocket` metres from the pocket, hit at cue speed `speed` (m/s)."""
+    narrow, wide = FULL_CHANCE_FITS
+    t = min(1.0, max(0.0, (corner_opening - narrow[0]) / (wide[0] - narrow[0])))
+    scale, extra_tolerance, arm_spread, per_speed, per_metre = (n + t * (w - n) for n, w in zip(narrow[1:], wide[1:]))
+    spread = math.hypot(
+        scale * _object_ball_spread(cut_deg, cue_to_ghost, aim_error_deg, camera_error_m, ball_diameter),
+        arm_spread * aim_error_deg / FITTED_AIM_ERROR_DEG)
+    tolerance = (math.radians(half_width_deg) + extra_tolerance
+                 - per_speed * (speed - SOFT_SPEED) - per_metre * to_pocket)
+    return _share_inside(max(tolerance, 0.0), spread)
+
+
+def _object_ball_spread(cut_deg: float, cue_to_ghost: float, aim_error_deg: float, camera_error_m: float,
+                        ball_diameter: float) -> float:
+    """How far off line the object ball leaves by contact geometry alone (radians, 1 sd)."""
     shift = math.hypot(cue_to_ghost * math.radians(aim_error_deg), math.sqrt(2) * camera_error_m)
-    cos_cut = math.cos(math.radians(min(cut_deg, 85.0)))
-    spread = scale * shift / (ball_diameter * cos_cut)  # radians, 1 sd
-    tolerance = math.radians(half_width_deg) + extra_tolerance
-    if spread <= 0:
-        return 1.0
-    return math.erf(tolerance / (math.sqrt(2) * spread))
+    return shift / (ball_diameter * math.cos(math.radians(min(cut_deg, 85.0))))
+
+
+def _share_inside(tolerance: float, spread: float) -> float:
+    return 1.0 if spread <= 0 else math.erf(tolerance / (math.sqrt(2) * spread))
 
 
 class PocketWindows:
