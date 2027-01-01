@@ -1,0 +1,9 @@
+# Notices every `git pull` (git writes this file when the checked out version changes).
+[Unit]
+Description=Mr. 147 live demo: notice a new version
+
+[Path]
+PathChanged=%h/Mr.147/.git/logs/HEAD
+
+[Install]
+WantedBy=paths.target

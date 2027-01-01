@@ -1,0 +1,22 @@
+# The simulator itself. Started and stopped by mr147.service.
+[Unit]
+Description=Mr. 147 live demo: simulator
+StopWhenUnneeded=yes
+Wants=mr147-update.service
+After=mr147-update.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/Mr.147
+# No screen needed: without DISPLAY the renderer draws off screen.
+UnsetEnvironment=DISPLAY WAYLAND_DISPLAY
+# The demo opens a browser on its own computer; here nobody is sitting at it.
+Environment=BROWSER=/bin/true PYTHONUNBUFFERED=1
+# PyTorch's current build no longer supports this laptop's GTX 1050, so the models run on the processor.
+Environment=CUDA_VISIBLE_DEVICES=-1
+ExecStart=%h/Mr.147/.venv/bin/python -m mr147.pool.play --live --camera models/pool.pt --reader models/pool-reader.pt
+# Ready once the page answers, so the first visitor waits instead of seeing an error.
+ExecStartPost=/bin/sh -c 'until curl -sf -o /dev/null http://127.0.0.1:8147/; do sleep 0.5; done'
+TimeoutStartSec=180
+Nice=5
+NoNewPrivileges=yes

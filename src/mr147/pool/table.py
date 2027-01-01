@@ -14,6 +14,7 @@ This file is the one place these numbers live. Vision should read them from
 here (tests/test_table_numbers.py checks the two agree).
 """
 
+import dataclasses
 import math
 
 from mr147.game_table import GameTable
@@ -23,6 +24,7 @@ Position = tuple[float, float]
 # Playing area, between the cushion faces.
 TABLE_LENGTH = 2.54
 TABLE_WIDTH = 1.27
+CLOTH_HEIGHT = 0.78  # floor to cloth
 BALL_DIAMETER = 0.05715
 BALL_RADIUS = BALL_DIAMETER / 2
 
@@ -59,26 +61,49 @@ AMERICAN_TABLE = POOL_TABLE = GameTable(
     corner_pocket_opening=CORNER_POCKET_OPENING,
     middle_pocket_opening=MIDDLE_POCKET_OPENING,
     simulator_style="pool",
+    rack_contact="together",
+    cloth_height=CLOTH_HEIGHT,
 )
 
-# Chinese 8-ball (heyball). The playing area and balls are the same as American pool
-# (tournament tables, e.g. Star and Joy, are 2540 x 1270 mm; the WPA heyball rules say
-# 2540 x 1260 +-9 mm). The pockets are what differ: rounded snooker-style jaws that throw
-# out a ball that clips them, and much tighter openings. No rule book gives the openings,
-# so these are a typical table's (about 85 mm corners) and a guess for the middles:
-# MEASURE THEM on the hall's table.
+# Chinese 8-ball (heyball). The playing area and balls are the same as American pool:
+# tournament tables (Star, Joy) are 2540 x 1270 mm; the WPA heyball rules say 2540 x 1260
+# +-9 mm, so 1270 is inside the rules. The pockets are what differ: rounded snooker-style
+# jaws that throw out a ball that clips them, and much tighter openings.
+# No rule book gives the openings (checked 2026-12: WPA heyball rules, CBSA pages, makers).
+# Makers list about 85 mm for the corners (Joy Q8: "85 mm wide open"); Chinese table
+# guides give 85-90 mm and say the middles are a little wider than the corners.
+# So: 85 mm corners, 90 mm middles. MEASURE THEM on the hall's table and pass the real
+# numbers to chinese_table() (or `pool.play --pockets 85,90`).
 CHINESE_CORNER_POCKET_OPENING = 0.085
 CHINESE_MIDDLE_POCKET_OPENING = 0.090
-CHINESE_TABLE = GameTable(
-    name="chinese",
-    length=TABLE_LENGTH,
-    width=TABLE_WIDTH,
-    ball_diameter=BALL_DIAMETER,
-    corner_pocket_opening=CHINESE_CORNER_POCKET_OPENING,
-    middle_pocket_opening=CHINESE_MIDDLE_POCKET_OPENING,
-    simulator_style="pool",
-    jaws="rounded",
-)
+
+
+def chinese_table(corner_opening: float = CHINESE_CORNER_POCKET_OPENING,
+                  middle_opening: float = CHINESE_MIDDLE_POCKET_OPENING,
+                  length: float = TABLE_LENGTH, width: float = TABLE_WIDTH) -> GameTable:
+    """A Chinese 8-ball table, in metres. The defaults are a typical tournament table;
+    give a hall's measured numbers to simulate (and render) that table instead."""
+    return GameTable(
+        name="chinese",
+        length=length,
+        width=width,
+        ball_diameter=BALL_DIAMETER,
+        corner_pocket_opening=corner_opening,
+        middle_pocket_opening=middle_opening,
+        simulator_style="pool",
+        jaws="rounded",
+        rack_contact="together",
+        cloth_height=CLOTH_HEIGHT,
+    )
+
+
+CHINESE_TABLE = chinese_table()
+
+
+def with_pockets(table: GameTable, corner_opening: float, middle_opening: float) -> GameTable:
+    """The same table with other pocket openings (metres), e.g. ones measured in a hall."""
+    return dataclasses.replace(table, corner_pocket_opening=corner_opening, middle_pocket_opening=middle_opening)
+
 
 TABLES = {"american": AMERICAN_TABLE, "chinese": CHINESE_TABLE}
 
@@ -101,6 +126,15 @@ def is_on_table(position: Position, slack: float = 0.0) -> bool:
 def is_behind_head_string(position: Position) -> bool:
     """Is this cue ball position allowed after a scratch on the break?"""
     return position[0] < HEAD_STRING_X and is_on_table(position)
+
+
+def free_head_spot(balls: list[Position]) -> Position:
+    """Where to put the cue ball behind the head string: the head spot, or the nearest place along
+    the string with room for it (another ball may lie there)."""
+    room = 1.5 * POOL_TABLE.ball_diameter
+    steps = sorted((k * 0.03 for k in range(-18, 19)), key=abs)
+    return next(((HEAD_STRING_X, y) for y in steps
+                 if all(math.dist((HEAD_STRING_X, y), b) >= room for b in balls)), HEAD_SPOT)
 
 
 def respot_position(occupied: list[Position]) -> Position:

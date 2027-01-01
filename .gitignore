@@ -28,7 +28,7 @@ data/synth/
 data/synth-*/
 data/real-*/
 runs/
-models/
+models/*
 video-check.jpg
 recordings/
 *.mp4
@@ -37,6 +37,9 @@ recordings/
 *.pt
 *.onnx
 *.weights
+# ...except the trained models the demo uses, so that a pull brings code and matching models together
+!models/pool.pt
+!models/pool-reader.pt
 
 # Outputs / logs
 outputs/
@@ -55,3 +58,5 @@ logs/
 
 # Check reports (mr147-locate-check)
 results/
+!models/pool-reader.json
+benchmarks/runs/

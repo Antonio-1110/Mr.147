@@ -2,6 +2,9 @@
 
     uv run mr147-gen --game snooker --layouts 500 --views 4
     uv run mr147-gen --game pool --layouts 500 --views 4
+    uv run mr147-gen --game pool --table chinese --layouts 5 --views 2      # Chinese 8-ball tables
+    uv run mr147-gen --game pool --table mixed --layouts 500 --views 4      # American and Chinese
+    uv run mr147-gen --game pool --table chinese --pockets 84,88 ...        # a measured hall table (mm)
 
 Writes a YOLO-style dataset to data/synth-<game>/ (or --out):
     data/synth-<game>/images/{train,val}/000123.jpg
@@ -81,6 +84,19 @@ def label_view(r: Renderer, balls, ids: np.ndarray, spec: T.TableSpec = T.SNOOKE
     return rows, info, pocket_info
 
 
+def pool_tables(kind: str, pockets: str | None = None) -> dict[str, T.TableSpec]:
+    """The pool table kinds to draw, by name; `pockets` ("85,90", mm) changes the Chinese
+    table's openings (the American one's with kind "american")."""
+    from mr147.pool.table import AMERICAN_TABLE, CHINESE_TABLE, with_pockets
+
+    games = {"american": AMERICAN_TABLE, "chinese": CHINESE_TABLE}
+    if pockets:
+        corner_mm, middle_mm = (float(v) for v in pockets.split(","))
+        name = "american" if kind == "american" else "chinese"
+        games[name] = with_pockets(games[name], corner_mm / 1000, middle_mm / 1000)
+    return {name: T.pool_spec(t) for name, t in games.items()}
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--game", choices=sorted(T.SPECS), default="snooker")
@@ -92,9 +108,18 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--val", type=float, default=0.1, help="share of layouts kept for validation")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--clean", action="store_true", help="save without blur/noise effects too")
+    ap.add_argument("--table", choices=("american", "chinese", "mixed"), default="american",
+                    help="pool only: American tables (wide pockets, angled jaws), Chinese 8-ball tables "
+                         "(tight pockets, rounded jaws), or a mix of both for one detector (default american)")
+    ap.add_argument("--chinese-share", type=float, default=0.4,
+                    help="with --table mixed: share of layouts on a Chinese table (default 0.4)")
+    ap.add_argument("--pockets", metavar="CORNER,MIDDLE",
+                    help="pool only: Chinese table pocket openings in mm (gap between the jaws), e.g. 85,90; "
+                         "with --table american it sets the American table's instead")
     a = ap.parse_args(argv)
 
     spec = T.SPECS[a.game]
+    tables = pool_tables(a.table, a.pockets) if a.game == "pool" else {}
     a.out = a.out or Path(f"data/synth-{a.game}")
     rng = np.random.default_rng(a.seed)
     r = Renderer(a.width, a.height, seed=a.seed)
@@ -111,6 +136,9 @@ def main(argv: list[str] | None = None) -> None:
     k = 0
     for li in range(a.layouts):
         split = "val" if rng.random() < a.val else "train"  # split by layout, not by image
+        if a.game == "pool":  # which table this layout is on (no extra random draw for one kind)
+            kind = a.table if a.table != "mixed" else ("chinese" if rng.random() < a.chinese_share else "american")
+            spec = tables[kind]
         balls = random_layout(rng, spec)
         look = random_look(rng, spec)
         r.build(balls, look, spec)
@@ -124,7 +152,7 @@ def main(argv: list[str] | None = None) -> None:
             cv2.imwrite(str(a.out / "images" / split / f"{name}.jpg"), img[..., ::-1],
                         [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality(rng)])
             (a.out / "labels" / split / f"{name}.txt").write_text("\n".join(rows) + ("\n" if rows else ""))
-            meta = {"game": a.game, "layout": li, "split": split, "camera": r.camera_info(),
+            meta = {"game": a.game, "table": spec.name, "pocket_r": [spec.corner_pocket_r, spec.middle_pocket_r], "layout": li, "split": split, "camera": r.camera_info(),
                     "camera_pose": pose.__dict__, "look": {**look.__dict__, "pool_balls": look.pool_balls.__dict__}, "balls": info,
                     "pockets": pocket_info}
             (a.out / "meta" / f"{name}.json").write_text(json.dumps(meta, default=float, indent=1))

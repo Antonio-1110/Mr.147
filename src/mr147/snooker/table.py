@@ -76,3 +76,31 @@ def is_on_table(position: Position, slack: float = 0.0) -> bool:
 
 def distance(a: Position, b: Position) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+# Highest value first: where a colour goes when its own spot is taken.
+_SPOTS_HIGHEST_FIRST = (Colour.BLACK, Colour.PINK, Colour.BLUE, Colour.BROWN, Colour.GREEN, Colour.YELLOW)
+
+
+def respot_position(colour: Colour, occupied: list[Position]) -> Position:
+    """Where the referee puts a potted colour back (the snooker rules).
+
+    Its own spot if that is free; else the highest-value free spot; else as near its own
+    spot as possible on the centre line towards the top (black) cushion; else towards baulk.
+    A spot is taken if a ball there would touch another ball.
+    """
+
+    def free(p: Position) -> bool:
+        return all(distance(p, q) >= BALL_DIAMETER for q in occupied)
+
+    for spot in (SPOTS[colour],) + tuple(SPOTS[c] for c in _SPOTS_HIGHEST_FIRST):
+        if free(spot):
+            return spot
+    x0, y0 = SPOTS[colour]
+    for step in (1, -1):
+        x = x0
+        while abs(x) < TABLE_LENGTH / 2 - BALL_RADIUS:
+            if free((x, y0)):
+                return (x, y0)
+            x += step * 0.001
+    return SPOTS[colour]  # nowhere at all: should never happen

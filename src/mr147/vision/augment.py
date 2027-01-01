@@ -11,10 +11,10 @@ def camera_effects(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     x = img.astype(np.float32) / 255.0
     # Exposure. A real camera brightens a dark scene but doesn't burn out the cloth,
     # so the brightening is capped where the cloth's brightest parts would clip.
-    top = np.percentile(x.max(axis=2), 97)  # any cloth colour
-    x = x * min(rng.uniform(0.7, 1.35), max(1.0, 0.97 / max(top, 1e-3)))
-    x = x * rng.uniform(0.92, 1.08, 3)[None, None, :]  # white balance
-    x = np.clip(x, 0, 1) ** rng.uniform(0.8, 1.25)  # contrast / gamma
+    top = np.percentile(x[::4, ::4].max(axis=2), 97)  # any cloth colour; every 4th pixel is plenty
+    x = x * np.float32(min(rng.uniform(0.7, 1.35), max(1.0, 0.97 / max(top, 1e-3))))
+    x = x * rng.uniform(0.92, 1.08, 3).astype(np.float32)  # white balance
+    x = cv2.pow(np.clip(x, 0, 1), rng.uniform(0.8, 1.25))  # contrast / gamma
     if rng.random() < 0.15:  # vignette
         h, w = x.shape[:2]
         yy, xx = np.mgrid[0:h, 0:w]
@@ -36,7 +36,8 @@ def camera_effects(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
     sigma = rng.uniform(0, 7)  # sensor noise
     if sigma > 0.5:
-        x = np.clip(x.astype(np.float32) + rng.normal(0, sigma, x.shape), 0, 255).astype(np.uint8)
+        noise = rng.standard_normal(x.shape, dtype=np.float32)
+        x = np.clip(x + sigma * noise, 0, 255).astype(np.uint8)
     return x
 
 

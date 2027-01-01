@@ -87,3 +87,37 @@ def test_trusting_the_camera_records_what_really_happened():
     assert check.accepted
     assert check.potted[BLACK] == 1
     assert check.potted[RED] == 0
+
+
+def test_pink_respotted_behind_its_taken_spot_counts_as_potted():
+    """Pink spot (and every other spot) taken: the referee puts the pink on the centre line
+    behind its spot. The camera still sees a pink, but it was potted."""
+    blocker = (RED, *SPOTS[PINK])
+    pink_start = (PINK, 0.37, -0.04)
+    memory = TableMemory()
+    assert memory.first_look(frame(CUE, blocker, BLACK_ON_SPOT, pink_start)).accepted
+    pink_behind = (PINK, SPOTS[PINK][0] + 0.053, 0.0)
+    check = memory.after_shot(frame((WHITE, 0.5, 0.3), blocker, BLACK_ON_SPOT, pink_behind),
+                              planned_pots=[PINK], respotted_colours={PINK})
+    assert check.accepted and check.potted[PINK] == 1
+
+
+def test_pink_that_did_not_move_is_not_counted_as_potted():
+    pink_start = (PINK, 0.37, 0.0)  # on the centre line, but it never moved
+    memory = TableMemory()
+    assert memory.first_look(frame(CUE, BLACK_ON_SPOT, (RED, *SPOTS[PINK]), pink_start)).accepted
+    check = memory.after_shot(frame((WHITE, 0.5, 0.3), BLACK_ON_SPOT, (RED, *SPOTS[PINK]), pink_start),
+                              planned_pots=[PINK], respotted_colours={PINK})
+    assert not check.accepted
+
+
+def test_black_potted_from_the_pink_spot_and_put_back_there_counts_as_potted():
+    """Black spot taken by the pink, so the black lives on the pink spot; potted again,
+    it goes back to the pink spot. The frames before and after look the same."""
+    black_on_pink_spot = (BLACK, *SPOTS[PINK])
+    pink_on_black_spot = (PINK, *SPOTS[BLACK])
+    memory = TableMemory()
+    assert memory.first_look(frame(CUE, RED_A, black_on_pink_spot, pink_on_black_spot)).accepted
+    check = memory.after_shot(frame((WHITE, 0.5, -0.3), RED_A, black_on_pink_spot, pink_on_black_spot),
+                              planned_pots=[BLACK], respotted_colours={BLACK})
+    assert check.accepted and check.potted[BLACK] == 1

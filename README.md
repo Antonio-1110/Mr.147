@@ -31,6 +31,45 @@ The overnight run is `scripts\overnight_pool.ps1` (batch sizes set for a 12 GB R
     powershell -ExecutionPolicy Bypass -File scripts\overnight_pool.ps1
     powershell -ExecutionPolicy Bypass -File scripts\overnight_pool.ps1 -SkipGen -SkipDetector   # only the reader
 
+## The robot body (simulation)
+
+A simple two-armed robot plays a planned snooker shot in the MuJoCo simulator:
+
+    uv run --extra robot python -m mr147.robot_body.play_one_shot
+    uv run --extra robot python -m mr147.robot_body.play_one_shot --pictures out/   # see it
+
+A whole rack in 3D, in your browser: the head camera looks, the planner picks, and the robot
+swings every shot it can reach (a loose cue plays the others). The page loads three.js from
+the internet; without it you still get the view from above.
+
+    uv run --extra robot python -m mr147.pool.play --seed 0 --camera rendered --body --replay outputs/demo.html
+
+Or watch it live, as the simulator works it out, with a button for a new rack. On Windows,
+double-click `live-demo.bat` (it uses your trained models in `models/`). Anywhere:
+
+    uv run --extra robot python -m mr147.pool.play --live
+
+To keep it ready on a home Linux server, starting only when someone opens the page, see
+`deploy/laptop/README.md`.
+
+The planner never sees the robot. It says what the cue must do (direction, speed,
+tip position, cue tilt) and `mr147/robot_body` works out how this robot does it.
+The robot is described in `robot_body/two_arm.urdf`. The layer above only relies on
+four named points: `grip`, `bridge`, `camera` and `cue_tip`. To try another robot,
+give `BodyDescription` its URDF and joint names.
+
+What it does not do yet:
+
+- It only reaches about 1 in 4 random shots: those with a cushion fairly close behind
+  the cue ball. There is no rest and no leaning over the table.
+- The planner is not told which shots are out of reach, and the game robots don't handle
+  a refused shot yet, so this is not part of a full frame.
+- Side spin shots that need the cue raised are refused.
+- Walking to the stance and moving the arms there is not simulated. The robot starts there.
+- The accuracy is a best case: the controller knows the simulated robot exactly, with no
+  sensor noise or delay. Add `--joint-friction 0.5` (friction it doesn't know about) and
+  the aim and tip position get clearly worse. A real robot has to be calibrated.
+
 ## Ball vision: training pictures from the simulator
 
 The robot sees the table like a player does: cameras at head height, walking
@@ -42,6 +81,10 @@ Make pictures (on your Mac), for snooker or pool:
 
     uv run mr147-gen --game snooker --layouts 500 --views 4
     uv run mr147-gen --game pool --layouts 500 --views 4
+    uv run mr147-gen --game pool --table chinese --layouts 5 --views 2   # Chinese 8-ball tables
+    uv run mr147-gen --game pool --table mixed --layouts 500 --views 4   # both kinds, one detector
+
+`--pockets 84,88` draws a Chinese table with those pocket openings (mm), e.g. ones you measured.
 
 Check that the boxes sit on the balls and pockets:
 
@@ -128,9 +171,19 @@ barely considered gets a low confidence, so the table memory asks for a closer
 look. `mr147-check-video` shows this too ("4 (was 8)"); add `--raw` to see the
 model's own picks.
 
-In simulation with near-perfect boxes this places balls to about 4-5 mm. Almost
-all of that comes from the camera position, not the balls: a sharper, wider
-camera and more known marks (cushion lines, spots) are the way to get to 1 mm.
+In simulation with near-perfect boxes this places balls to about 4-5 mm. More pictures
+from the same spot hardly help, because most of that error is the same in every picture.
+
+**Sharper: read the edges (`vision/sharpen.py`).** The pool robot goes one step further
+and uses the boxes only as a first guess. It lines up the drawn table with the edges in the
+pictures: the rails, the diamonds, and each ball's outline, for all pictures since the balls
+stopped at once. That places the cue ball and the target ball to about a quarter of a
+millimetre (half the time; 1 in 10 is more than about 1 mm off, mostly a ball whose colour is
+close to the cloth's). Turn it on with `VisionSettings(sharpen=True)`.
+
+It is only as good as what the robot knows about the table and its camera. In simulation, a
+rail height that is 1 mm wrong makes the balls about 1.4 mm wrong, and a lens that is 0.2%
+wrong about 0.9 mm. On a real table both have to be measured first.
 
 ## Seeing it work
 
@@ -159,15 +212,15 @@ cue ball in a good place for the next one.
         simulated_table.py    fake camera + cue arm for testing on a laptop
         layouts.py            random tables, full rack, after a break-off
         play.py               watch it play a break
-      pool/                 everything pool (8-ball and 9-ball)
+      pool/                 everything pool (8-ball, 9-ball and 10-ball)
         table.py, balls.py    9-foot table numbers, balls "1".."15" and "white"
-        eight_ball.py, nine_ball.py   the rules (replayed on every simulated shot)
+        eight_ball.py, nine_ball.py, ten_ball.py   the rules (replayed on every simulated shot)
         shot_goals.py         what counts as a good pool shot
         break_shot.py         picks the break: tries cue spots, aims and speeds on messy racks
         ball_in_hand.py       where to put the cue ball when the robot places it
         robot.py              PoolRobot: break, then look -> plan -> shoot -> check
         simulated_table.py    fake camera + cue arm for pool
-        layouts.py            9-ball and 8-ball racks, random tables
+        layouts.py            9-ball, 10-ball and 8-ball racks, random tables
         play.py               watch it clear a rack
       interfaces/           contracts with the other teams
         vision.py             Detection, DetectionFrame, ViewRequest, VisionSystem
@@ -201,22 +254,65 @@ Watch it play:
     uv run python -m mr147.play_simulated_break --seed 0      # 0.08 deg aim, 3% speed, 1 mm camera error
     uv run python -m mr147.play_simulated_break --help
 
+Snooker clearance with a perfect arm, from tables left by a break-off (any colour after a
+red; `--maximum` for the strict 147, black after every red). One line per frame:
+
+    uv run python -m mr147.snooker.play --perfect-hardware --layout after-break --seed 300 --frames 30
+    uv run python -m mr147.snooker.play --perfect-hardware --layout after-break --seed 300 --frames 12 --maximum
+
 Pool:
 
     uv run python -m mr147.pool.play --game nine --seed 0 --racks 5
     uv run python -m mr147.pool.play --game eight --seed 0 --perfect-hardware
+    uv run python -m mr147.pool.play --game ten --seed 0 --perfect-hardware     # 10-ball
     uv run python -m mr147.pool.play --game chinese --seed 0     # Chinese 8-ball
 
 **Tables.** Each game plays on its own kind of table (`pool/table.py`, `--table` picks another):
 
 | Table | Used for | Playing area | Corner / middle pocket opening | Jaws |
 |---|---|---|---|---|
-| `american` | 9-ball, 8-ball | 2540 x 1270 mm | 116 / 129 mm (WPA) | angled, straight cut |
+| `american` | 9-ball, 10-ball, 8-ball | 2540 x 1270 mm | 116 / 129 mm (WPA) | angled, straight cut |
 | `chinese` | Chinese 8-ball | 2540 x 1270 mm | 85 / 90 mm (no rule book number: measure yours) | rounded, snooker style |
 
 Balls are 57.15 mm on both. The Chinese pockets throw out balls that come in at an
 angle the American ones would take (a middle pocket takes about 15-30 degrees off
 straight instead of 60).
+
+The table sizes live only in `pool/table.py`; the simulator and the training pictures
+both read them. To try a measured table: `pool.play --game chinese --pockets 84,88`
+(corner, middle, in mm, measured between the jaw noses).
+
+**Chinese 8-ball (heyball).** `--game chinese` plays the WPA/IHPA heyball rules
+(`pool/chinese_eight_ball.py`): the ball hit first decides the group, the 8 needs no
+call, and the break starts within 16 cm of a long cushion and must score 4 points (a
+point per ball sent back over the head string, a point per ball potted). The robot
+breaks full on the front ball at 13 m/s: with today's arm error 98% are legal and about
+half drop a ball. With every ball touching (`--rack-gap 0.00003`) it plays another
+break that drops one 61% of the time. On this table the rack takes the break with all
+its balls pushing on each other at once (`physics/rack_contact.py`), which matches
+professional 8-ball break numbers. 9-ball and 10-ball use it too; snooker still uses
+pooltool's one pair at a time (`GameTable.rack_contact`).
+
+    uv run python -m mr147.pool.play --game chinese --seed 400 --racks 10 --perfect-hardware --keep-going-after-break
+
+`--keep-going-after-break` plays on after a dry or illegal break, to measure the run-out;
+the last line of the summary counts the racks that also hold up under match rules.
+
+**The 1 into the middle pocket** (9-ball): `--middle-pocket-break` racks with the 9 on the foot
+spot, as many professional events do, and cuts the 1 from the side into the middle pocket on the
+other side. The cue ball is put down about 2 mm off, so the robot looks again and re-aims. With
+today's arm error the 1 goes in on 78-93% of racks and some ball drops on 88-94%, for gaps of
+0.01-0.03 mm between racked balls. It needs a rack like that: 69% with no gap at all, 43% at
+0.05 mm, 8% on a hand rack (0.5 mm).
+
+    uv run python -m mr147.pool.play --middle-pocket-break --seed 700
+
+**10-ball** is lowest ball first like 9-ball, with two differences: after the break every shot
+is called (that ball, that pocket), and the 10 only wins as the last ball. Dropped earlier,
+even on the break, it goes back on the foot spot. The robot breaks full on the 1 from beside
+a long rail at 12 m/s and drops a ball on about 73% of racks with today's arm error; its 9-ball
+break, from the middle at 11 m/s, on about 64% (`TEN_BALL_BREAKS`, `NINE_BALL_BREAKS` in
+`pool/break_shot.py`). Measure other breaks with `python -m mr147.pool.break_study --game ten`.
 
 **The whole robot, start to finish (9-ball).** Everything except the real arm:
 the head camera looks at the simulated table (no camera above it), vision works
@@ -230,7 +326,7 @@ above with the balls rolling, and the camera pictures the robot took before each
 
 | Step | What the robot does | Code |
 |---|---|---|
-| Look | walks to a spot by the rail, looks, walks round to the other side, looks again; pockets pin down where the camera is | `pool/eyes.py`, `vision/camera_vision.py` |
+| Look | goes to the nearest spot with the whole table in view and looks once; after choosing a shot, takes three more pictures while getting down on it and corrects the aim | `pool/eyes.py`, `vision/sharpen.py` |
 | Check | table memory checks the balls add up; if a ball it meant to pot is missing, it walks over to check that pocket | `table_memory/`, `pool/robot.py` |
 | Decide | lowest ball first; tries direct pots and combinations (lowest ball into another, best of all the 9); picks the one most likely to go in **and** leave a next shot | `shot_planner/`, `pool/shot_goals.py` |
 | Break | tries cue-ball spots, aims and speeds on many slightly different racks, with the arm's own error | `pool/break_shot.py` |
@@ -239,7 +335,21 @@ above with the balls rolling, and the camera pictures the robot took before each
 `--camera rendered` uses a stand-in ball finder that reads the renderer's boxes;
 `--camera models/pool.pt` uses your trained finder. The ball set is "modern" by
 default (`--ball-set traditional` for the other). With the head camera the planner
-is told vision is about 2.5 mm off (what it measures in simulation).
+is told vision is about 0.5 mm off. `--no-sharp` goes back to the older eyes: looks from both
+ends of the table, positions from the boxes, about 2.5 mm off.
+
+**Leaving easy next shots.** With an arm that is a little off, 9-ball plans with
+`PlannerSettings.forgiving`: the chance of the next pot counts as much as the chance of this
+one, and each shot is judged by everywhere the cue ball may stop, not the one perfect spot.
+`--no-forgiving` plays the plain planner. To compare planners, use the chance of clearing each
+rack instead of counting cleared racks, which moves by 3 or 4 in 60 on luck alone:
+
+    uv run python -m mr147.pool.clear_chance --seed 300 --racks 60 --workers 4
+    uv run python -m mr147.pool.clear_chance --seed 300 --racks 60 --workers 4 --no-forgiving
+
+It thinks for about 2 seconds a shot on one processor core (the first shot after the break can
+take up to 13). `physics/fast_loop.py` makes that possible: the simulator's own physics, in
+compiled code. The very first run after an install or update takes longer, while it compiles.
 
 **See what it was thinking.** Add `--show-plans outputs/plans.html` to either
 command and open the page in a browser. For every shot it shows the table from
@@ -253,3 +363,54 @@ what really happened with the arm's error:
 **Precision is the hard part.** Over a metre, 0.1 degrees of aim error or 1-2 mm
 of camera error turns a pot into a miss. Tell the planner how precise the real
 hardware is (`Uncertainty`) so it picks shots that still go in.
+
+## Is the planner getting better? The benchmark
+
+Every planner change gets the same test: the same starting tables, the same arm
+and camera error, the same random draws. Each table is played through the real
+robot loop (look, plan, shoot, check) until the break ends, and scored.
+
+    uv run mr147-bench run --suite quick --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/baseline-main-quick.json benchmarks/my-change.json
+    uv run mr147-bench branches main my-branch --suite quick     # both branches, side by side
+    uv run mr147-bench show benchmarks/baseline-main-quick.json
+    uv run mr147-bench list
+
+| Suite | Tables | Error levels | Time on 4 cores |
+|---|---|---|---|
+| `quick` | 2 of each kind (10) | perfect, realistic | about 7 minutes |
+| `full` | 6 of each kind (30) | perfect, realistic, rough | about 25 minutes |
+
+Kinds of table: `break_off` (15 reds after a simulated break-off, tied up),
+`open15` and `open6` (reds spread out), `break_off6` (a break-off table with 6
+reds left in their clusters), `colours` (no reds). Error levels: `perfect` (no
+error: what the planner can do in theory), `realistic` (0.08 deg aim, 3% speed,
+1 mm camera, the same as `mr147.snooker.play`), `rough` (twice that). The planner
+is always told the level's numbers. `--planner quick` uses the smaller search of
+`play --quick` (about 4 times faster, weaker); only compare runs with the same
+planner setting.
+
+What it reports, overall and per error level (the results file also has each kind
+of table, every frame and every shot):
+
+- **clearance rate**: share of tables cleared completely
+- **mean, median and max break**, and **share of max break** (score over the best
+  possible from that table, so a 6-red table counts as much as a 15-red one)
+- **pot rate**: share of planned shots that potted the ball on, next to the
+  **planner's predicted chance** for them (if the prediction is well above the
+  pot rate, the stress test is too kind)
+- **position error**: how far the cue ball stopped from where the plan said
+  (median and 90th percentile, on shots that potted)
+- **fallback shots**: share of banks, kicks and multi-cushion routes, and how
+  often they went in
+- **plan time** per shot, and **endings**: missed, wrong ball, cue ball potted,
+  no plan (nothing pottable), cleared
+
+`compare` lines up two runs table by table. Once two planners choose differently
+on a table, the luck after that differs too, so it gives the change with a 95%
+range and says "more than luck" only when the range stays on one side of zero.
+It warns when the two runs used different suites or planner settings, or were run
+with uncommitted changes.
+
+Never change a kind of table or a suite once results exist for it: old results
+would stop being comparable. Add a new kind or suite instead.

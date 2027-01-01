@@ -16,7 +16,7 @@ from mr147.interfaces.vision import Detection, DetectionFrame, ViewRequest
 from mr147.physics import PhysicsSimulator
 from mr147.shot_planner.uncertainty import CueArmError
 from mr147.snooker.balls import CUE_BALL, Colour, colour_of
-from mr147.snooker.table import SPOTS
+from mr147.snooker.table import respot_position
 from mr147.table_memory.table_state import TableState
 
 
@@ -68,7 +68,8 @@ class SimulatedTable:
         for colour in potted_colours:
             is_a_colour = colour not in (Colour.RED, CUE_BALL)
             if is_a_colour and (reds_left or self.last_shot_potted_a_red):
-                table = table.with_ball_at(colour.value, SPOTS[colour])
+                spot = respot_position(colour, table.positions_except(colour.value))
+                table = table.with_ball_at(colour.value, spot)
         self.last_shot_potted_a_red = Colour.RED in potted_colours
         return table
 

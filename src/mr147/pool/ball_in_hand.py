@@ -18,6 +18,7 @@ from mr147.shot_planner.shot_planner import PlannedShot
 from mr147.table_memory.table_state import TableState
 
 DISTANCES = (0.18, 0.32, 0.5)  # metres behind the ghost ball
+KITCHEN_DISTANCES = DISTANCES + (0.8, 1.1, 1.4, 1.7)  # behind the head string the balls are usually far away
 ANGLES_DEG = (-30.0, -15.0, 0.0, 15.0, 30.0)  # cut angle we leave ourselves
 
 
@@ -37,7 +38,7 @@ def candidate_spots(
             back = math.radians(pot_geometry.direction_deg(pocket, ball))  # from the pocket, through the ball, onwards
             for angle in ANGLES_DEG:
                 a = back + math.radians(angle)
-                for d in DISTANCES:
+                for d in KITCHEN_DISTANCES if behind_head_string else DISTANCES:
                     spot = (ghost[0] + d * math.cos(a), ghost[1] + d * math.sin(a))
                     if not game.is_on_table(spot) or any(distance(spot, o) < game.ball_diameter * 1.05 for o in others):
                         continue
@@ -66,9 +67,13 @@ def place_and_plan(
         if any(distance(spot, t) < 0.1 for t in tried):  # don't plan almost the same spot twice
             continue
         tried.append(spot)
-        plan = planner.plan_for(table.with_ball_at(planner.physics.table.cue_ball, spot), goal)
-        if plan is not None and (best is None or plan.score > best[1].score):
-            best = (spot, plan)
+        placed = table.with_ball_at(planner.physics.table.cue_ball, spot)
+        plan = planner.plan_for(placed, goal)
+        if plan is not None:
+            if planner.leads_to_finish(placed, plan):  # perfect arm: the whole rack follows from here
+                return spot, plan
+            if best is None or plan.score > best[1].score:
+                best = (spot, plan)
         if len(tried) >= spots_to_plan:
             break
     return best

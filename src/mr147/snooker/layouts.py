@@ -3,7 +3,7 @@
 import random
 
 from mr147.snooker.balls import CUE_BALL, make_red_id
-from mr147.snooker.table import BALL_DIAMETER, SPOTS, TABLE_LENGTH, TABLE_WIDTH, Position, distance
+from mr147.snooker.table import BALL_DIAMETER, SPOTS, TABLE_LENGTH, TABLE_WIDTH, Position, distance, respot_position
 from mr147.table_memory.table_state import TableState
 
 
@@ -26,10 +26,10 @@ def open_table(rng: random.Random, reds: int = 15) -> TableState:
 # ---- tied-up tables: a real rack, then a simulated break-off ---------------------------
 
 
-def full_rack(rng: random.Random, cue_ball: Position | None = None) -> TableState:
+def full_rack(rng: random.Random, cue_ball: Position | None = None, nudge: float = 0.0005) -> TableState:
     """Colours on their spots, 15 reds racked behind the pink, cue ball in the D.
 
-    Real racks are never perfect, so each red is nudged by up to half a millimetre.
+    Real racks are never perfect, so each red is nudged by up to `nudge` (half a millimetre).
     """
     from mr147.snooker.balls import Colour
     from mr147.snooker.table import BAULK_LINE_X, D_RADIUS
@@ -42,7 +42,7 @@ def full_rack(rng: random.Random, cue_ball: Position | None = None) -> TableStat
         for i in range(row + 1):
             x = apex_x + row * (row_step + 0.0003)
             y = (i - row / 2) * (BALL_DIAMETER + 0.0003)
-            positions[make_red_id(k)] = (x + rng.uniform(0, 0.0005), y + rng.uniform(-0.00025, 0.00025))
+            positions[make_red_id(k)] = (x + rng.uniform(0, nudge), y + rng.uniform(-nudge / 2, nudge / 2))
             k += 1
     if cue_ball is None:  # anywhere in the D
         while True:
@@ -83,7 +83,7 @@ def after_break_off(rng: random.Random, physics, max_tries: int = 200) -> TableS
         for ball_id in result.potted_ball_ids:
             colour = colour_of(ball_id)
             if colour != Colour.RED:
-                table = table.with_ball_at(colour.value, SPOTS[colour])
+                table = table.with_ball_at(colour.value, respot_position(colour, table.positions_except(colour.value)))
         red_ids = table.ball_ids(Colour.RED)
         if len(red_ids) < 12:
             continue

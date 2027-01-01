@@ -39,6 +39,7 @@ class EightBallGame:
     winner: int | None = None
     last_foul: str | None = None
     why_over: str | None = None
+    must_call_eight = True  # the 8 only wins in the pocket called for it
 
     # ---- questions ---------------------------------------------------------------
 
@@ -79,7 +80,7 @@ class EightBallGame:
         shooter, opponent = self.shooter, 1 - self.shooter
         was_break, was_on_eight = self.is_break, self.is_on_the_eight()
         legal_targets = self._balls_that_keep_the_turn()
-        foul = basic_foul(outcome, self.legal_first_balls(), self.is_break)
+        foul = self._foul(outcome)
         potted = outcome.object_balls_potted
 
         self.is_break = False
@@ -95,17 +96,20 @@ class EightBallGame:
                 return self._end(opponent, f"player {shooter} fouled while potting the 8 ({foul})")
             elif not was_on_eight:
                 return self._end(opponent, f"player {shooter} potted the 8 before clearing their group")
-            elif outcome.called_pocket is None or outcome.pockets.get(EIGHT_BALL) != outcome.called_pocket:
+            elif self.must_call_eight and (
+                    outcome.called_pocket is None or outcome.pockets.get(EIGHT_BALL) != outcome.called_pocket):
                 return self._end(opponent, f"player {shooter} potted the 8 in an uncalled pocket")
             else:
                 return self._end(shooter, f"player {shooter} potted the 8")
 
         # Choosing groups: the first legal pot after the break.
         if self.table_is_open and not was_break and not foul:
-            first_group = next((g for b in potted if (g := group_of(b)) is not None), None)
+            first_group = self._group_won(outcome)
             if first_group is not None:
                 self.groups = {shooter: first_group, opponent: first_group.other}
 
+        if self.table_is_open and not was_break:  # nothing potted that decides a group
+            legal_targets = frozenset()
         keeps_turn = not foul and any(b in legal_targets for b in potted)
         if not keeps_turn:
             self.shooter = opponent
@@ -113,6 +117,13 @@ class EightBallGame:
         self.ball_in_hand_behind_head_string = foul is not None and was_break and outcome.scratched
 
     # ---- helpers -----------------------------------------------------------------
+
+    def _foul(self, outcome: ShotOutcome) -> str | None:
+        return basic_foul(outcome, self.legal_first_balls(), self.is_break)
+
+    def _group_won(self, outcome: ShotOutcome) -> Group | None:
+        """Open table, legal shot: the group the shooter now owns (None = still open)."""
+        return next((g for b in outcome.object_balls_potted if (g := group_of(b)) is not None), None)
 
     def _balls_that_keep_the_turn(self) -> frozenset[int]:
         if self.is_break or self.table_is_open:

@@ -56,7 +56,7 @@ CLOTH_ID = 150  # ID-image value for the cloth and cushions (balls and pockets u
 # --------------------------------------------------------------------------- geometry
 
 
-def _sphere(radius: float, rings: int = 24, segments: int = 36) -> GeomNode:
+def _sphere(radius: float, rings: int = 48, segments: int = 96) -> GeomNode:
     vdata = GeomVertexData("sphere", GeomVertexFormat.getV3n3t2(), Geom.UHStatic)
     vw, nw, tw = (GeomVertexWriter(vdata, n) for n in ("vertex", "normal", "texcoord"))
     for i in range(rings + 1):
@@ -105,6 +105,39 @@ def _box(sx: float, sy: float, sz: float, uv_scale: float = 1.0) -> GeomNode:
     geom = Geom(vdata)
     geom.addPrimitive(tris)
     node = GeomNode("box")
+    node.addGeom(geom)
+    return node
+
+
+def _cylinder(radius: float, sz: float, segments: int = 24) -> GeomNode:
+    """Upright cylinder centred on the origin in x/y, from z=0 to z=sz (rounded jaw tips)."""
+    vdata = GeomVertexData("cylinder", GeomVertexFormat.getV3n3t2(), Geom.UHStatic)
+    vw, nw, tw = (GeomVertexWriter(vdata, n) for n in ("vertex", "normal", "texcoord"))
+    for j in range(segments + 1):  # side wall: bottom and top vertex at each angle
+        th = 2 * math.pi * j / segments
+        c, s_ = math.cos(th), math.sin(th)
+        for z in (0.0, sz):
+            vw.addData3(radius * c, radius * s_, z)
+            nw.addData3(c, s_, 0)
+            tw.addData2(j / segments, z)
+    top = vdata.getNumRows()
+    vw.addData3(0, 0, sz)
+    nw.addData3(0, 0, 1)
+    tw.addData2(0, 0)
+    for j in range(segments + 1):
+        th = 2 * math.pi * j / segments
+        vw.addData3(radius * math.cos(th), radius * math.sin(th), sz)
+        nw.addData3(0, 0, 1)
+        tw.addData2(radius * math.cos(th), radius * math.sin(th))
+    tris = GeomTriangles(Geom.UHStatic)
+    for j in range(segments):
+        a = 2 * j
+        tris.addVertices(a, a + 2, a + 1)
+        tris.addVertices(a + 1, a + 2, a + 3)
+        tris.addVertices(top, top + 1 + j, top + 2 + j)
+    geom = Geom(vdata)
+    geom.addPrimitive(tris)
+    node = GeomNode("cylinder")
     node.addGeom(geom)
     return node
 
@@ -355,13 +388,22 @@ def _setup_panda(width: int, height: int) -> None:
     )
 
 
+_TENS = np.rint(np.arange(256) / 10).astype(np.int32)  # looking these up is faster than dividing a picture
+_FORTIES = np.rint(np.arange(256) / 40).astype(np.int32) * 25
+
+
+def _brightest(rgb: np.ndarray) -> np.ndarray:
+    """Each pixel's strongest channel (several times faster than rgb.max(axis=2))."""
+    return np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+
+
 def _cloth_level(rgb: np.ndarray, cloth: np.ndarray | None = None) -> float | None:
     """Median brightness (strongest channel) of the cloth.
 
     cloth: which pixels are cloth (the renderer knows). Without it, guess: clearly
     blue or green pixels (only right for blue and green cloth).
     """
-    top = rgb.max(axis=2).astype(int)
+    top = _brightest(rgb)
     if cloth is None:
         r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
         cloth = (np.maximum(g, b) > 25) & (r < 0.6 * np.maximum(g, b))
@@ -375,7 +417,7 @@ def _blown_cloth(rgb: np.ndarray, cloth: np.ndarray | None = None) -> float:
     if cloth is None:
         r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
         return float(((np.maximum(g, b) >= 250) & (r < 0.75 * np.maximum(g, b))).mean())
-    return float((cloth & (rgb.max(axis=2) >= 250)).mean())
+    return float((cloth & (_brightest(rgb) >= 250)).mean())
 
 
 class Renderer:
@@ -469,16 +511,29 @@ class Renderer:
 
         # Cushions: six segments with gaps at the pockets.
         cp, mp = spec.corner_pocket_r * 1.15, spec.middle_pocket_r * 1.25
+        if spec.jaws == "rounded" and spec.corner_opening and spec.middle_opening:
+            # Chinese 8-ball: the jaw noses are exactly the opening apart (across the corner
+            # pocket's mouth, along the cushion for the middle).
+            cp, mp = spec.corner_opening / math.sqrt(2), spec.middle_opening / 2
         seg_len = L / 2 - cp - mp
         cushion_rgb = tuple(c * 0.9 for c in look.cloth_rgb)
+        # Rounded jaws (snooker, Chinese 8-ball): each cushion ends in a half-round nose,
+        # so the boxes stop half a cushion width short and a cylinder finishes them.
+        tip = cw / 2 if spec.jaws == "rounded" else 0.0
+
+        def cushion(length, along_x, centre):
+            size = (length - 2 * tip, cw) if along_x else (cw, length - 2 * tip)
+            add(_box(*size, spec.cushion_h, 3), (*centre, 0), cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+            for end in (-1, 1) if tip else ():
+                at = (centre[0] + end * (length / 2 - tip), centre[1]) if along_x else \
+                     (centre[0], centre[1] + end * (length / 2 - tip))
+                add(_cylinder(tip, spec.cushion_h), (*at, 0), cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+
         for sy in (-1, 1):
             for sx in (-1, 1):
-                cx = sx * (mp + seg_len / 2)
-                add(_box(seg_len, cw, spec.cushion_h, 3), (cx, sy * (Wd / 2 + cw / 2), 0),
-                    cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+                cushion(seg_len, True, (sx * (mp + seg_len / 2), sy * (Wd / 2 + cw / 2)))
         for sx in (-1, 1):
-            add(_box(cw, Wd - 2 * cp, spec.cushion_h, 3), (sx * (L / 2 + cw / 2), 0, 0),
-                cushion_rgb, tex=cloth_noise).setTag("vid", str(CLOTH_ID))
+            cushion(Wd - 2 * cp, False, (sx * (L / 2 + cw / 2), 0))
         # Wooden rails all round.
         add(_box(L + 2 * (cw + rw), rw, rh, 2), (0, Wd / 2 + cw + rw / 2, 0), look.wood_rgb, 40, 0.3)
         add(_box(L + 2 * (cw + rw), rw, rh, 2), (0, -Wd / 2 - cw - rw / 2, 0), look.wood_rgb, 40, 0.3)
@@ -614,16 +669,8 @@ class Renderer:
         else:  # pool: head and foot spots, diamonds on the rails
             for sx in (POOL_HEAD_X, POOL_FOOT_X):
                 unlit(add(_disc(0.006, 12), (sx, 0.0, 0.0004), (0.85, 0.85, 0.85), tex=False))
-            y_rail = Wd / 2 + spec.cushion_w + spec.rail_w / 2
-            x_rail = L / 2 + spec.cushion_w + spec.rail_w / 2
-            for k in (1, 2, 3, 5, 6, 7):
-                for sy in (-1, 1):
-                    unlit(add(_disc(0.007, 10), (-L / 2 + k * L / 8, sy * y_rail, spec.rail_h + 0.0005),
-                              (0.9, 0.88, 0.8), tex=False))
-            for k in (1, 2, 3):
-                for sx in (-1, 1):
-                    unlit(add(_disc(0.007, 10), (sx * x_rail, -Wd / 2 + k * Wd / 4, spec.rail_h + 0.0005),
-                              (0.9, 0.88, 0.8), tex=False))
+            for x, y, z in spec.diamonds:
+                unlit(add(_disc(0.007, 10), (x, y, z + 0.0001), (0.9, 0.88, 0.8), tex=False))
 
     @staticmethod
     def _id_colour(i: int) -> tuple:
@@ -632,9 +679,8 @@ class Renderer:
 
     def _decode_ids(self, rgb: np.ndarray) -> np.ndarray:
         """Turn the ID image into a per-pixel ball index (-1 = no ball)."""
-        r, g, b = (rgb[..., k].astype(np.int32) for k in range(3))
-        v = np.rint(r / 10).astype(np.int32) + np.rint(g / 40).astype(np.int32) * 25
-        return np.where(b > 128, v - 1, -1)
+        v = _TENS[rgb[..., 0]] + _FORTIES[rgb[..., 1]]
+        return np.where(rgb[..., 2] > 128, v - 1, -1)
 
     # ----------------------------------------------------------------- camera + render
 

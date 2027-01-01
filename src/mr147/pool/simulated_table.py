@@ -28,14 +28,21 @@ class SimulatedPoolTable:
         camera_error_m: float = 0.001,
         random_seed: int = 0,
         motion_fps: float | None = None,
+        break_place_error_m: float = 0.0,
     ):
         self.true_table = starting_table
         self.physics = physics
         self.cue_arm_error = cue_arm_error
         self.camera_error_m = camera_error_m
         self.rng = random.Random(random_seed)
+        # How far off the cue ball is put down for the break (1 sd). Its own dice, so the
+        # rest of the rack's errors stay the same with and without it.
+        self.break_place_error_m = break_place_error_m
+        self._place_rng = random.Random(f"place {random_seed}")
         self.shots_played = 0
         self.last_result = None
+        self.first_hits: list[tuple[str, str | None]] = []  # each shot: (lowest ball on the table, ball hit first)
+        self.first_result = None  # the break's, so its legality can be reported afterwards
         # With motion_fps, each shot also keeps where every ball was, frame by frame (for replays).
         self.motion_fps = motion_fps
         self.last_motion: list[dict[str, Position]] = []
@@ -53,6 +60,8 @@ class SimulatedPoolTable:
 
     def place_ball(self, ball: str, position: Position) -> None:
         """Put a ball here by hand: the cue ball with ball in hand, or a ball that is respotted."""
+        if ball == "white" and self.shots_played == 0 and self.break_place_error_m:
+            position = tuple(v + self._place_rng.gauss(0, self.break_place_error_m) for v in position)
         self.true_table = self.true_table.with_ball_at(ball, position)
 
     def play(self, shot: Shot) -> None:
@@ -63,7 +72,10 @@ class SimulatedPoolTable:
             result, self.last_motion = self.physics.simulate_motion(self.true_table, shot, self.motion_fps)
         else:
             result = self.physics.simulate(self.true_table, shot)
+        numbers = [int(b) for b in self.true_table.positions if b != self.physics.table.cue_ball]
+        self.first_hits.append((str(min(numbers, default=0)), result.first_ball_hit))
         self.last_result = result
+        self.first_result = self.first_result or result
         self.true_table = result.final_table
         self.shots_played += 1
 
