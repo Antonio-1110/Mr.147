@@ -62,6 +62,7 @@ class PotOption:
     # aim line the object ball may go and still drop (pocket_window.py).
     window_half_width_deg: float | None = None
     cue_to_ghost: float | None = None  # metres the cue ball travels to the contact point
+    to_pocket: float | None = None  # metres from there to the pocket, for the object ball
 
     @property
     def potted_ball(self) -> str:
@@ -179,7 +180,7 @@ def pot_option(
         ease *= 0.6
     return PotOption(target, pocket_index, aim, cut, ease, target_heads_to=heads_to,
                      window_half_width_deg=window.half_width_deg if heads_to is not None else None,
-                     cue_to_ghost=cue_to_ghost)
+                     cue_to_ghost=cue_to_ghost, to_pocket=object_to_pocket)
 
 
 def all_pot_options(
@@ -670,6 +671,7 @@ def next_pot_chance(
     windows: "PocketWindows",
     aim_error_deg: float,
     camera_error_m: float,
+    speed: float | None = None,
 ) -> float:
     """The chance of potting one of `next_targets` from where the cue ball is (0..1).
 
@@ -680,25 +682,30 @@ def next_pot_chance(
         return 1.0
     best = 0.0
     for option in all_pot_options(table, next_targets, pockets, game, windows):
-        best = max(best, pot_option_chance(option, table, game, aim_error_deg, camera_error_m))
+        best = max(best, pot_option_chance(option, table, game, aim_error_deg, camera_error_m, speed))
     return best
 
 
 def pot_option_chance(option: PotOption, table: TableState, game: GameTable,
-                      aim_error_deg: float, camera_error_m: float) -> float:
+                      aim_error_deg: float, camera_error_m: float, speed: float | None = None) -> float:
     """The chance that this direct pot goes in with this much arm and camera error (0..1).
 
+    speed: the cue speed. With it, the distance to the pocket and the speed count too
+    (full_pot_chance); without it, the older and rosier pot_chance.
     0 for a pot planned without pocket windows (no way to tell).
     """
     if option.window_half_width_deg is None or option.cue_to_ghost is None:
         return 0.0
-    from mr147.shot_planner.pocket_window import pot_chance
+    from mr147.shot_planner.pocket_window import full_pot_chance, pot_chance
 
     # Only measured for angled pool jaws; other tables keep the wide pocket's numbers.
     measured = game.simulator_style == "pool" and game.jaws == "angled"
-    corner = game.corner_pocket_opening if measured else AMERICAN_CORNER_OPENING
-    chance = pot_chance(option.cut_angle_deg, option.cue_to_ghost, option.window_half_width_deg,
-                        aim_error_deg, camera_error_m, game.ball_diameter, corner)
+    shot = option.cut_angle_deg, option.cue_to_ghost, option.window_half_width_deg
+    errors = aim_error_deg, camera_error_m, game.ball_diameter
+    if measured and speed is not None:
+        chance = full_pot_chance(*shot, option.to_pocket, speed, *errors, game.corner_pocket_opening)
+    else:
+        chance = pot_chance(*shot, *errors, game.corner_pocket_opening if measured else AMERICAN_CORNER_OPENING)
     if _cue_ball_near_cushion(table.positions[game.cue_ball], game):
         chance *= CUE_ON_CUSHION_FACTOR
     return chance

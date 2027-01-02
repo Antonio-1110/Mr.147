@@ -7,7 +7,8 @@ from mr147.pool import NineBallGame
 from mr147.pool.shot_goals import nine_ball_goal
 from mr147.pool.table import POOL_TABLE
 from mr147.shot_planner import PlannerSettings, ShotPlanner
-from mr147.shot_planner.shot_planner import _Candidate
+from mr147.shot_planner import pot_geometry as geo
+from mr147.shot_planner.shot_planner import Shot, _Candidate
 from mr147.shot_planner.uncertainty import CueArmError, Uncertainty
 from mr147.table_memory import TableState
 
@@ -107,3 +108,27 @@ def test_push_out_gain_is_big_when_hidden_and_small_when_easy(pool_physics):
     easy = TableState({"white": (0.2, 0.0), "1": (0.6, 0.25), "9": (-0.4, -0.1)})
     assert planner.push_out_gain(easy, easy_goal) < 0.1
     assert ShotPlanner(pool_physics, _quick(two_ahead_weight=0.0)).push_out_gain(hidden, goal) is None
+
+
+def test_three_ahead_sees_a_walled_in_ball_three_balls_on(pool_physics):
+    planner = ShotPlanner(pool_physics, _quick(three_ahead_landings=2))
+    goal = nine_ball_goal(NineBallGame(on_table={1, 2, 3, 9}, is_break=False))
+    balls = {"white": (0.0, 0.0), "1": (0.6, 0.3), "2": (0.6, -0.25), "3": (-0.5, 0.2), "9": (-0.4, -0.3)}
+    wall = {"4": (-0.5 + 0.06, 0.2), "5": (-0.5 - 0.06, 0.2), "6": (-0.5, 0.2 + 0.06), "7": (-0.5, 0.2 - 0.06)}
+    values = {}
+    for name, table in (("open", TableState(balls)), ("walled", TableState({**balls, **wall}))):
+        pot = next(p for p in geo.all_pot_options(table, {"1"}, pool_physics.pockets, POOL_TABLE, planner.windows))
+        direction = planner._tune_aim(table, pot, Shot(pot.aim_direction_deg, 1.0))
+        result = pool_physics.simulate(table, Shot(direction, 1.0))
+        c = _Candidate(pot, Shot(direction, 1.0), result, result.final_table, 0.0, 1.0)
+        values[name] = planner._three_ahead(table, c, goal)
+    assert 0.3 < values["open"] <= 1.0
+    assert values["walled"] < 0.1
+
+
+def test_three_ahead_plans_the_same_way_every_time(pool_physics):
+    goal = nine_ball_goal(NineBallGame(on_table={1, 2, 9}, is_break=False))
+    table = TableState({"white": (0.0, 0.0), "1": (0.6, 0.3), "2": (-0.5, -0.2), "9": (0.3, -0.35)})
+    plans = [ShotPlanner(pool_physics, _quick(three_ahead_landings=2, full_pot_chance=True)).plan_for(table, goal)
+             for _ in range(2)]
+    assert plans[0] is not None and plans[0].two_ahead is not None and plans[0].shot == plans[1].shot

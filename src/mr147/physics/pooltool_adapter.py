@@ -70,6 +70,15 @@ def _involves_ball(event, ball_id: str) -> bool:
     return any(a.agent_type == pt.events.AgentType.BALL and a.id == ball_id for a in event.agents)
 
 
+def _clear_of(x: float, y: float, from_x: float, from_y: float, far: float,
+              least: float | None = None) -> Position:
+    """(x, y), moved straight away from the other point until it is at least `far` from it."""
+    away = math.hypot(x - from_x, y - from_y)
+    if away >= far - 1e-9 or away < (far / 2 if least is None else least):  # clear, or too deep to tell the way out
+        return x, y
+    return from_x + (x - from_x) * far / away, from_y + (y - from_y) * far / away
+
+
 def from_pooltool_velocity(pooltool_velocity) -> float:
     """Direction of a pooltool velocity vector, in our degrees."""
     vx, vy = pooltool_velocity[0], pooltool_velocity[1]
@@ -85,6 +94,8 @@ def to_pooltool_direction(direction_deg: float) -> float:
 # a 9-ball rack has 16 touching pairs, 15 balls have 30.
 TIGHT_RACK_CONTACTS = 12
 TIGHT_GAP = 0.0015
+CLEAR_GAP = 0.00001  # metres; see PhysicsSimulator.on_the_cloth
+HANGS_WITHIN = 0.005  # metres: a ball this little over a hole is really on its edge
 MAX_EVENTS = 1000  # per shot; see PhysicsSimulator._run
 
 
@@ -125,6 +136,12 @@ class PhysicsSimulator:
         )
         self.pooltool_table = pt.Table.from_table_specs(specs)
         self._table_shape = fast_loop.TableShape(self.pooltool_table)
+        segments = self.pooltool_table.cushion_segments
+        self._cushion_lines = [(*map(float, s.p1[:2]), *map(float, s.p2[:2])) for s in segments.linear.values()]
+        self._holes = [(float(p.center[0]), float(p.center[1]), float(p.radius))
+                       for p in self.pooltool_table.pockets.values()]
+        self._cushion_arcs = [(float(a.center[0]), float(a.center[1]), float(a.radius))
+                              for a in segments.circular.values()]
 
         ball = pt.BallParams.default(game_type=game_type)
         self._ball_params = attrs.asdict(attrs.evolve(ball, R=table.ball_radius))
@@ -211,7 +228,62 @@ class PhysicsSimulator:
             frames.append(frame)
         return result, frames
 
+    def on_the_cloth(self, table: TableState) -> TableState:
+        """The same table, with balls that touch or overlap a cushion, each other or the edge of a
+        pocket's hole moved just clear.
+
+        Half a millimetre of camera error is enough to place a ball a hair inside another or inside
+        a cushion. Real balls can't be there, and pooltool only notices things *arriving* at each
+        other: whatever starts out touching rolls straight through. Of 121 hits on a ball frozen to
+        a long rail, 45 left it inside the wood; a cue ball frozen to a ball went through it; and a
+        cue ball seen 0.3 mm over the edge of a hole dropped at once, whatever the shot.
+        A tight rack is left alone: the break has its own way with touching balls.
+        """
+        places = {b: self.to_pooltool_position(p) for b, p in table.positions.items()}
+        reach, r = 2 * self.table.ball_radius + CLEAR_GAP, self.table.ball_radius + CLEAR_GAP
+        moved_any = False
+        for _ in range(5):  # clear of one thing can be into the next
+            moved = False
+            todo = list(places)
+            for i, a in enumerate(todo):
+                for b in todo[i + 1:]:
+                    (xa, ya), (xb, yb) = places[a], places[b]
+                    if abs(xa - xb) >= reach or abs(ya - yb) >= reach:
+                        continue
+                    gap = math.hypot(xa - xb, ya - yb)
+                    if reach / 2 < gap < reach - 1e-9:
+                        if not moved_any and self._has_tight_rack(table):
+                            return table
+                        k = (reach - gap) / (2 * gap)
+                        places[a] = xa + k * (xa - xb), ya + k * (ya - yb)
+                        places[b] = xb - k * (xa - xb), yb - k * (ya - yb)
+                        moved = moved_any = True
+            for b, (x, y) in places.items():
+                if r < x < self.table.width - r and r < y < self.table.length - r:
+                    continue
+                clear = self._off_the_cushions(x, y, r)
+                if clear != (x, y):
+                    places[b] = clear
+                    moved = moved_any = True
+            if not moved:
+                break
+        return TableState({b: self.from_pooltool_position(p) for b, p in places.items()}) if moved_any else table
+
+    def _off_the_cushions(self, x: float, y: float, r: float) -> Position:
+        """(x, y) in pooltool's axes, moved until it is r from every cushion nose and jaw."""
+        for x1, y1, x2, y2 in self._cushion_lines:
+            dx, dy = x2 - x1, y2 - y1
+            along = ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)
+            if 0.0 <= along <= 1.0:
+                x, y = _clear_of(x, y, x1 + along * dx, y1 + along * dy, r)
+        for cx, cy, radius in self._cushion_arcs:
+            x, y = _clear_of(x, y, cx, cy, radius + r, least=radius)
+        for cx, cy, radius in self._holes:  # over the hole a ball would have dropped: it hangs on the edge
+            x, y = _clear_of(x, y, cx, cy, radius + CLEAR_GAP, least=radius - HANGS_WITHIN)
+        return x, y
+
     def _run(self, table: TableState, shot: Shot, keep_history: bool = True) -> "pt.System":
+        table = self.on_the_cloth(table)
         balls = {
             ball_id: pt.Ball.create(ball_id, xy=self.to_pooltool_position(position), **self._ball_params)
             for ball_id, position in table.positions.items()

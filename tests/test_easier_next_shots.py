@@ -1,5 +1,8 @@
 """Leaving easy next shots with an imperfect arm: landing areas, push outs, and the clear-chance measure."""
 
+import math
+from dataclasses import replace
+
 import pytest
 
 from mr147.interfaces.cue_arm import Shot
@@ -101,3 +104,20 @@ def test_forgiving_settings_can_be_changed():
     settings = PlannerSettings.forgiving(random_seed=7, sides=(0.0,))
     assert (settings.position_weight, settings.random_seed, settings.sides) == (1.0, 7, (0.0,))
     assert settings.landing_replays > 0 and PlannerSettings().landing_replays == 0
+
+
+def test_fine_tuning_moves_speed_and_spin_off_the_coarse_grid(pool_physics):
+    table, goal = TABLE, _goal({1, 2, 9})
+    settings = PlannerSettings.forgiving(uncertainty=TODAYS_ARM,
+                                         speeds=(0.9, 2.2), heights=(-0.4, 0.4), sides=(0.0,), pot_options_to_try=2,
+                                         banks_to_try=0, kicks_to_try=0, combinations_to_try=0, refine_shots=2)
+    planner = ShotPlanner(pool_physics, replace(settings, refine_shots=0))
+    planner.plan_for(table, goal)
+    pots = _pots(planner)[:2]
+    coarse = [(0.0, c) for c in planner._shots_that_pot(table, pots, goal)][:4]
+    planner.settings = settings
+    tuned = planner._refine(table, coarse, goal)
+    assert len(tuned) == len(coarse)
+    better = [(score, c) for score, c in tuned if score > 0]
+    assert better and all(math.hypot(c.shot.height, c.shot.side) <= 0.6 for _, c in better)
+    assert any(c.shot.speed not in (0.9, 2.2) or c.shot.height not in (-0.4, 0.4) for _, c in better)
