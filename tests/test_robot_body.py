@@ -203,13 +203,42 @@ def test_the_cue_is_upright_for_walking():
     body = RobotBody(POOL_TABLE)
     body.set_angles(carrying_pose(body))
     assert body.point("cue_tip")[1][2, 0] > 0.999
-def test_the_cue_is_upright_for_walking():
-    from mr147.pool.table import POOL_TABLE
-    from mr147.robot_body.rack_arm import carrying_pose
 
+
+@pytest.mark.parametrize("shot", [Shot(0, 2.0, 0.0, -0.5), Shot(0, 9.0)])
+def test_the_hands_and_cue_are_up_except_while_it_plays(shot):
+    """So that a ball rolling back never goes through them. The fast one is a break it only acts out."""
+    from mr147.robot_body.lift import _touches_a_ball, lowest_over_the_cloth
+    from mr147.robot_body.rack_arm import BodyWhenItReaches
+
+    table, swings = TableState({"white": (-0.67, 0.1), "9": (0.9, 0.3)}), []
     body = RobotBody(POOL_TABLE)
-    body.set_angles(carrying_pose(body))
-    assert body.point("cue_tip")[1][2, 0] > 0.999
+    BodyWhenItReaches(body, lambda: table, Records(), swings.append).play(shot)
+    swing, = swings
+    angles, times = np.array(swing["angles"]), np.arange(len(swing["angles"])) / swing["fps"]
+    body.place(swing["base"])
+    above = POOL_TABLE.ball_diameter
+    assert lowest_over_the_cloth(body, angles[0]) > above
+    assert all(lowest_over_the_cloth(body, row) > above for row in angles[times > swing["contact"] + 0.75])
+    assert lowest_over_the_cloth(body, angles[np.searchsorted(times, swing["contact"])]) < above
+
+    after = angles[times > swing["contact"] + 0.15]
+    assert np.all(np.abs(np.diff(after, axis=0)) * swing["fps"] < body.speed_limit)
+    body.set_balls(table)
+    assert not _touches_a_ball(body, angles[times < swing["contact"] - 0.1])
+
+
+def test_the_follow_through_is_short_with_a_ball_just_ahead():
+    """The cue ball stops there, or comes back, and the tip would run into it."""
+    from mr147.robot_body.body import FOLLOW_THROUGH
+    from mr147.robot_body.cue_arm import follow_through_for
+
+    def follow(x, y):
+        table = TableState({"white": (0.0, 0.0), "1": (x, y)})
+        return follow_through_for(cue_pose(Shot(0, 1.0), table, POOL_TABLE), table, POOL_TABLE)
+
+    assert follow(0.8, 0.0) == follow(-0.12, 0.0) == follow(0.12, 0.2) == FOLLOW_THROUGH
+    assert 0.03 < follow(0.12, 0.0) < 0.05
 
 
 def test_the_robot_can_lean_as_far_over_the_table_as_its_eyes_expect():

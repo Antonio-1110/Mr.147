@@ -41,6 +41,11 @@ class BodyDescription:
     })
 
 
+ADDRESS_GAP = 0.005  # tip to ball while taking aim
+BACKSWING = 0.20
+FOLLOW_THROUGH = 0.10
+
+
 @dataclass(frozen=True)
 class Stance:
     """Where the robot stands and how it holds itself, ready to play one shot."""
@@ -50,15 +55,13 @@ class Stance:
     sees_cue_ball: bool
     travels: np.ndarray  # points along the stroke (metres past contact) ...
     path: np.ndarray  # ... and the joint angles at each
+    follow_through: float = FOLLOW_THROUGH  # how far past contact the tip goes
 
 
 MOST_BALLS = 22
 PARKED = [0.0, 0.0, -5.0]  # where ball markers that aren't in use go
 HAND_GIVE = 0.003  # how far the bridge hand may "sink" into the cloth or rail: skin, not wood
 PLAN_STEP = 0.01  # spacing of the solved points along the stroke
-ADDRESS_GAP = 0.005  # tip to ball while taking aim
-BACKSWING = 0.20
-FOLLOW_THROUGH = 0.10
 TIP_ON_CLOTH = "cue touches the cloth"
 EXTENSION_RADIUS = 0.0125
 EXTENSION_WEIGHT = 0.3  # kg per metre
@@ -205,6 +208,10 @@ class RobotBody:
         if len(self._balls) > MOST_BALLS:
             raise ValueError("more balls than the model has markers for")
         self._place_balls(self.data)
+
+    @property
+    def ball_count(self) -> int:
+        return len(self._balls)
 
     def _place_balls(self, data: mujoco.MjData) -> None:
         for i in range(MOST_BALLS):

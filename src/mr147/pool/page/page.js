@@ -65,7 +65,7 @@ function verdict(s) {  // {good, text}
 // Walking between spots is drawn, not simulated: the swing itself is the simulator's own joint angles.
 const PHASES = [["look", "Look"], ["choose", "Choose"], ["aim", "Aim"], ["shoot", "Shoot"], ["result", "Result"]];
 const ROBOT = DATA.robot, FPS = DATA.fps || 30;
-const LOOK = 1.4, THINK = 4.4, SETTLE = 0.9, STAND_UP = 0.7, LEAN = 1.5 /* down, look, up */, WALK = 1.7 /* m/s */, RESULT = 3.2;
+const LOOK = 1.4, THINK = 4.4, SETTLE = 1.2, STAND_UP = 1, LEAN = 1.5 /* down, look, up */, WALK = 1.7 /* m/s */, RESULT = 3.2;
 const ease = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); }, between = (t, a, b) => Math.max(0, Math.min(1, (t - a) / Math.max(1e-9, b - a)));
 const mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
 const mixAngle = (a, b, u) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * u;
@@ -132,9 +132,13 @@ function prepare(s) {  // when everything in this step happens
   s.starts.push(rolled + 0.2); s.end = s.waiting ? s.starts[1] : rolled + 0.2 + RESULT; s.ends = [...s.starts.slice(1), s.end];
 }
 const phaseAt = (s, t) => { let i = 4; while (i > 0 && t < s.starts[i] - 1e-6) i--; return s.waiting ? 0 : i; };
+const upDown = (up, down, u) => {  // 0 standing, 1 down at the table: the free hand comes up first, clear of the balls and the rail
+  const ready = tilted(ROBOT.ready || STAND, 0.62), HAND = 0.3;
+  return u < HAND ? mix(up, ready, ease(u / HAND)) : mix(ready, down, ease((u - HAND) / (1 - HAND)));
+};
 function robotAt(s, t) {
   const d = s.act, b = s.body, up = tilted(STAND, 0.62);
-  if (t < d.t0) return {base: d.from, angles: mix(d.fromAngles, up, ease(t / d.t0)), extension: d.fromTube * (1 - ease(t / d.t0))};
+  if (t < d.t0) return {base: d.from, angles: upDown(up, d.fromAngles, 1 - t / d.t0), extension: d.fromTube * (1 - ease(t / d.t0))};
   if (t < d.t1) return {base: d.way1.at((t - d.t0) / d.way1.seconds), angles: up};
   for (const l of d.leans) if (t >= l.from && t < l.there + LEAN) {
     if (t < l.there) return {base: l.way.at((t - l.from) / l.way.seconds), angles: up};
@@ -146,7 +150,7 @@ function robotAt(s, t) {
   if (t < d.t3) return {base: d.way2.at((t - d.t2) / d.way2.seconds), angles: up};
   if (!b || !b.reached) return {base: d.play, angles: up};
   const extension = (b.extension || 0) * ease((t - d.t3) / SETTLE);  // the tube goes on as it gets down
-  if (t < d.t4) return {base: d.play, extension, angles: mix(up, b.angles[0], ease((t - d.t3) / SETTLE))};
+  if (t < d.t4) return {base: d.play, extension, angles: upDown(up, b.angles[0], (t - d.t3) / SETTLE)};
   const f = Math.min(b.angles.length - 1, (t - d.t4) * b.fps), i = Math.floor(f), j = Math.min(i + 1, b.angles.length - 1);
   return {base: d.play, extension, angles: mix(b.angles[i], b.angles[j], f - i)};
 }
@@ -298,7 +302,7 @@ function showOptions(s, i) {
   if (p.none) return say("Nothing it tried would go in.");
   const all = p.options || []; if (!all.length) return say(p.push_out ? `Nothing would go in from here. The spot it rolls to promises a ${percent(p.next)} pot.` : "No other shots recorded.");
   const balls = Object.keys(p.map || {}).length, lastBall = balls === 2;
-  ways.textContent = p.ways ? `${p.ways} ways would pot the ${all[0].target}. It tested the best ${p.tested}, 30 times each.` : "";
+  ways.textContent = p.ways ? `${p.ways} ways would pot the ${all[0].target}.${p.tested ? ` It tested the best ${p.tested}, 30 times each.` : ""}` : "";
   const head = make("div", "head"); head.append(make("span", "", p.push_out ? "Turned down" : "Best first"), make("span", "", "Goes in"), make("span", "", lastBall ? "" : "Next ball")); box.append(head);
   const explain = k => { why.textContent = reason(all[k], all, p.push_out); [...box.querySelectorAll(".option")].forEach((b, j) => b.setAttribute("aria-pressed", j === k)); };
   all.forEach((o, k) => {

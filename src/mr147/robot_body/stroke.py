@@ -11,11 +11,12 @@ from mr147.robot_body.body import ADDRESS_GAP, BACKSWING, FOLLOW_THROUGH, RobotB
 from mr147.robot_body.cue_pose import CuePose, shot_from_tip
 
 TIME_STEP = 0.0005
+END_HOLD = 0.1  # seconds the cue stays out after the stroke
 CRUISE = 0.03  # the last few cm before the ball are at a steady speed
 STIFFNESS, DAMPING = 2500.0, 100.0  # controller gains (per second squared, per second)
 
 
-def stroke_profile(speed: float) -> list[tuple[float, float, float, float]]:
+def stroke_profile(speed: float, follow_through: float = FOLLOW_THROUGH) -> list[tuple[float, float, float, float]]:
     """The stroke as pieces of constant acceleration: (duration, start travel, start speed, acceleration).
 
     Travel is metres past contact along the cue (negative = behind the ball).
@@ -40,9 +41,9 @@ def stroke_profile(speed: float) -> list[tuple[float, float, float, float]]:
     a = speed**2 / (2 * run)
     pieces.append((speed / a, -BACKSWING, 0.0, a))
     pieces.append(((CRUISE + 0.01) / speed, -CRUISE, speed, 0.0))
-    brake = FOLLOW_THROUGH - 0.01
+    brake = follow_through - 0.01
     pieces.append((2 * brake / speed, 0.01, speed, -speed**2 / (2 * brake)))
-    hold(FOLLOW_THROUGH, 0.1)
+    hold(follow_through, END_HOLD)
     return pieces
 
 
@@ -67,16 +68,16 @@ class StrokeResult:
     contact_time: float | None
 
 
-def stroke_travel(speed: float, times: np.ndarray) -> np.ndarray:
+def stroke_travel(speed: float, times: np.ndarray, follow_through: float = FOLLOW_THROUGH) -> np.ndarray:
     """Where the tip should be along the stroke at each time."""
-    pieces = stroke_profile(speed)
+    pieces = stroke_profile(speed, follow_through)
     return np.array([travel_at(pieces, t) for t in times])
 
 
 def joint_path(stance: Stance, speed: float) -> tuple[np.ndarray, np.ndarray]:
     """Joint angles over time: the stance's checked path, timed with the stroke profile."""
-    times = np.arange(0.0, sum(p[0] for p in stroke_profile(speed)), TIME_STEP)
-    wanted = stroke_travel(speed, times)
+    times = np.arange(0.0, sum(p[0] for p in stroke_profile(speed, stance.follow_through)), TIME_STEP)
+    wanted = stroke_travel(speed, times, stance.follow_through)
     path = np.column_stack([np.interp(wanted, stance.travels, stance.path[:, j]) for j in range(stance.path.shape[1])])
     return times, path
 

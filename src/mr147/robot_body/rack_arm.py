@@ -17,7 +17,8 @@ from mr147.interfaces.cue_arm import CueArm, Shot
 from mr147.robot_body.body import RobotBody, Stance
 from mr147.robot_body.cue_arm import CannotPlayShot, RobotCueArm
 from mr147.robot_body.cue_pose import RAIL_WIDTH, ball_centre, cue_pose
-from mr147.robot_body.stroke import TIME_STEP, aim_error_deg, joint_path, stroke_travel
+from mr147.robot_body.lift import lift_clear
+from mr147.robot_body.stroke import END_HOLD, TIME_STEP, aim_error_deg, joint_path, stroke_profile, stroke_travel
 from mr147.table_memory.table_state import TableState
 
 SWING_FPS = 60
@@ -45,6 +46,7 @@ class BodyWhenItReaches:
                  on_swing: Callable[[dict], None] | None = None):
         self.body, self.true_table, self.strike, self.on_swing = body, true_table, strike, on_swing
         self.bodies = [body] + [RobotBody(body.table, body.description, e) for e in EXTENSIONS]
+        self.standing = ready_pose(body)
         self.reached = self.acted = self.shots = 0  # its own strokes, those it only acted out, all
 
     def play(self, shot: Shot) -> None:
@@ -76,7 +78,7 @@ class BodyWhenItReaches:
             if abs(aim_error_deg(arm.last_reach.pose.shot, stroke.played)) > STRAIGHT_DEG:
                 reasons.append("its arm can't swing straight from there")
                 continue
-            return kept.shot, self._swing(body, arm.last_reach.stance, stroke.angles, stroke.contact_time)
+            return kept.shot, self._swing(body, arm.last_reach.stance, shot.speed, stroke.angles, stroke.contact_time)
         return None, reasons[-1]
 
     def _acted_out(self, shot: Shot, reason: str) -> dict | None:
@@ -87,15 +89,27 @@ class BodyWhenItReaches:
             reach = RobotCueArm(body, self.true_table, _Keep()).can_play(shot, in_principle=True)
             if reach.ok:
                 times, angles = joint_path(reach.stance, shot.speed)
-                contact = next(t for t, travel in zip(times, stroke_travel(shot.speed, times)) if t > 0.9 and travel >= 0)
-                return self._swing(body, reach.stance, angles, float(contact)) | {"acted": reason}
+                travels = stroke_travel(shot.speed, times, reach.stance.follow_through)
+                contact = next(t for t, travel in zip(times, travels) if t > 0.9 and travel >= 0)
+                return self._swing(body, reach.stance, shot.speed, angles, float(contact)) | {"acted": reason}
         return None
 
-    @staticmethod
-    def _swing(body: RobotBody, stance: Stance, angles: np.ndarray, contact: float) -> dict:
+    def _swing(self, body: RobotBody, stance: Stance, speed: float, angles: np.ndarray, contact: float) -> dict:
+        """The stroke, between lowering the hands to the cloth and lifting them out of the balls' way."""
         every = round(1 / (SWING_FPS * TIME_STEP))
+        stroke_ends = sum(p[0] for p in stroke_profile(speed, stance.follow_through)) - END_HOLD
+        rows = list(angles[::every])
+        body.set_balls(None)  # the cue ball may be anywhere by now: only mind the table and itself
+        up = lift_clear(body, stance, angles[min(len(angles) - 1, round(stroke_ends / TIME_STEP))], self.standing, every * TIME_STEP)
+        if up is not None:
+            rows = [*angles[: round(stroke_ends / TIME_STEP) : every], *up]
+        body.set_balls(self.true_table())
+        down = lift_clear(body, stance, angles[0], self.standing, every * TIME_STEP)
+        if down is not None:
+            rows = [*down[:0:-1], *rows]
+            contact += (len(down) - 1) * every * TIME_STEP
         return {"reached": True, "base": _round(stance.base), "fps": 1 / (every * TIME_STEP),
-                "angles": [_round(row) for row in angles[::every]],
+                "angles": [_round(row) for row in rows],
                 "contact": round(contact, 4), "extension": body.extension}
 
     def _cue_alone(self, shot: Shot, reason: str) -> dict:
@@ -132,19 +146,27 @@ def drawing_of(body: RobotBody) -> dict:
             parent=joint.find("parent").get("link"), xyz=numbers(origin, "xyz"), rpy=numbers(origin, "rpy"),
             axis=numbers(joint.find("axis"), "xyz") if joint.find("axis") is not None else None,
             joint=body.joints.index(name) if name in body.joints else None)
-    return {"links": list(links.values()), "carry": _round(carrying_pose(body)), "lean": _round(leaning_pose(body)),
+    return {"links": list(links.values()), "carry": _round(carrying_pose(body)), "ready": _round(ready_pose(body)), "lean": _round(leaning_pose(body)),
             "rail_width": RAIL_WIDTH,
             "cloth_height": body.table.cloth_height, "cue_butt": body.description.cue_butt, "neck": [body.joints.index(n) for n in body.description.neck]}
 
 
 def carrying_pose(body: RobotBody) -> np.ndarray:
-    """Standing up with the cue held upright at its side, for walking round the table."""
+    """Standing up with the cue held upright at its side and the other arm hanging, for walking round the table."""
+    angles = ready_pose(body).copy()
+    angles[[body.joints.index(joint) for joint in body.description.bridge_arm]] = 0
+    return angles
+
+
+def ready_pose(body: RobotBody) -> np.ndarray:
+    """The same with the other hand up at its chest: between walking and bending down, so it clears balls and rails."""
     body.place((0.0, 0.0, 0.0))
     up = np.array([0.0, 0.0, 1.0])
-    for x, y, z in ((0.3, -0.3, 1.0), (0.35, -0.25, 1.05), (0.3, -0.35, 0.9), (0.4, -0.3, 1.1)):
-        start = np.zeros(body.model.nq)
-        start[body.joints.index("right_elbow_joint")] = -1.4
-        start[body.joints.index("right_forearm_roll_joint")] = -1.5
+    start = np.zeros(body.model.nq)
+    for joint, angle in {"right_elbow_joint": -1.4, "right_forearm_roll_joint": -1.5, "left_shoulder_pitch_joint": -0.8,
+                         "left_shoulder_roll_joint": 0.3, "left_elbow_joint": -2.0}.items():
+        start[body.joints.index(joint)] = angle
+    for x, y, z in ((0.35, -0.35, 1.15), (0.3, -0.3, 1.0), (0.35, -0.25, 1.05), (0.3, -0.35, 0.9), (0.4, -0.3, 1.1)):
         angles = body.solve(start, body.description.grip_arm, grip=(np.array([x, y, z + 1.2]), up), iterations=300)
         if angles is not None:
             return angles

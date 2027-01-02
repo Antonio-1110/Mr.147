@@ -1,10 +1,14 @@
 """RobotCueArm: the CueArm the game robots already know, played by a robot body."""
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+import numpy as np
+
+from mr147.game_table import GameTable
 from mr147.interfaces.cue_arm import CueArm, Shot
-from mr147.robot_body.body import RobotBody, Stance
+from mr147.robot_body.body import FOLLOW_THROUGH, RobotBody, Stance
 from mr147.robot_body.cue_pose import MAX_ELEVATION_DEG, CuePose, ball_centre, cue_pose
 from mr147.robot_body.stroke import StrokeResult, aim_error_deg, joint_path, speed_use, swing
 from mr147.table_memory.table_state import TableState
@@ -13,7 +17,23 @@ from mr147.table_memory.table_state import TableState
 HOPELESS = 1.5  # a joint this much too slow in one stance won't be fast enough in another
 PRACTICE_SWINGS = 2
 GOOD_AIM_DEG = 0.005
+ROOM_TO_STOP = 0.02  # metres kept between the tip and where the cue ball meets a ball
+SHORTEST_FOLLOW_THROUGH = 0.025
 STEEPEST_DEG = 40.0  # how far it will raise the cue when only showing the swing
+
+
+def follow_through_for(pose: CuePose, table_state: TableState, table: GameTable) -> float:
+    """Shorter when a ball lies just ahead: the cue ball stops or comes back there, and the tip would run into it."""
+    ahead, side = pose.axis[:2] / np.linalg.norm(pose.axis[:2]), pose.right[:2]
+    follow = FOLLOW_THROUGH
+    for ball_id, position in table_state.positions.items():
+        gap = np.array(position) - pose.ball_centre[:2]
+        along, across = float(gap @ ahead), float(gap @ side)
+        if ball_id == table.cue_ball or along <= 0 or abs(across) >= table.ball_diameter:
+            continue
+        travel = along - math.sqrt(table.ball_diameter**2 - across**2)  # of the cue ball, until they touch
+        follow = min(follow, travel - ROOM_TO_STOP)
+    return max(SHORTEST_FOLLOW_THROUGH, follow)
 
 
 class CannotPlayShot(Exception):
@@ -75,6 +95,8 @@ class RobotCueArm:
             stance, reason = self.body.find_stance(pose, table_state, None if in_principle else fast_enough)
         except CannotPlayShot as why:
             stance, reason = None, str(why)
+        if stance:
+            stance = replace(stance, follow_through=follow_through_for(pose, table_state, self.body.table))
         return Reach(stance is not None, reason, pose, stance)
 
     def play(self, shot: Shot) -> None:
@@ -86,6 +108,10 @@ class RobotCueArm:
         if self.true_table is not None:
             true_ball = ball_centre(self.true_table().positions[self.body.table.cue_ball], self.body.table)
         self.last_stroke = swing(self.body, reach.stance, reach.pose, true_ball, self.joint_friction)
+        if self.last_stroke.peak_torque_use > 1 and reach.stance.follow_through < FOLLOW_THROUGH:
+            # It can't stop the cue that soon, so it has to let it run on.
+            self.last_reach = reach = replace(reach, stance=replace(reach.stance, follow_through=FOLLOW_THROUGH))
+            self.last_stroke = swing(self.body, reach.stance, reach.pose, true_ball, self.joint_friction)
         self._practise(shot, reach, true_ball)
         if self.last_stroke.peak_torque_use > 1:
             raise CannotPlayShot("the motors aren't strong enough for this stroke")
@@ -106,6 +132,7 @@ class RobotCueArm:
             stance = pose and self.body.find_stance(pose, table_state, bases=[reach.stance.base])[0]
             if not stance:
                 return
+            stance = replace(stance, follow_through=reach.stance.follow_through)
             again = swing(self.body, stance, pose, true_ball, self.joint_friction)
             if again.played is None or again.peak_speed_use > 1 or again.peak_torque_use > 1 or (
                     abs(aim_error_deg(reach.pose.shot, again.played)) >= abs(aim_error_deg(reach.pose.shot, best.played))):
