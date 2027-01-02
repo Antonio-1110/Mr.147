@@ -47,6 +47,8 @@ def _add_pool_options(p: argparse.ArgumentParser) -> None:
                    help="try another PlannerSettings value, e.g. position_weight=1.0")
     p.add_argument("--forgiving", action=argparse.BooleanOptionalAction, default=None,
                    help="PlannerSettings.forgiving on or off for every game (default: as the robot plays)")
+    p.add_argument("--no-push-out", dest="push_out", action="store_false",
+                   help="9-ball and 10-ball: never push out after the break (the goal is to clear racks this way)")
     p.add_argument("--workers", type=int, default=max(1, os.cpu_count() or 1))
 
 
@@ -56,6 +58,8 @@ def _pool_args(a: argparse.Namespace) -> list[str]:
         args += ["--set", f"{name}={json.dumps(value)}"]
     if a.forgiving is not None:
         args.append("--forgiving" if a.forgiving else "--no-forgiving")
+    if not a.push_out:
+        args.append("--no-push-out")
     return args
 
 
@@ -171,7 +175,7 @@ def _run_pool(a: argparse.Namespace) -> None:
         print(f"[{done}/{total}] {r.game}-{r.seed}: {r.chance:.0%} ({r.ending}, {len(r.shots)} shots, {r.seconds:.0f}s)",
               flush=True)
 
-    options = dict(arm=a.arm, changes=dict(a.set), forgiving=a.forgiving, workers=a.workers)
+    options = dict(arm=a.arm, changes=dict(a.set), forgiving=a.forgiving, workers=a.workers, push_out=a.push_out)
     results = pool_suite.run(a.games, pool_suite.SUITES[a.suite], a.tables, on_table=progress, **options)
     data = pool_suite.write_results(a.out, results, suite=a.suite, which=a.tables, label=a.label,
                                     wall_seconds=time.time() - started, **options)

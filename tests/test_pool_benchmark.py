@@ -104,6 +104,25 @@ def test_compare_pairs_the_tables_and_only_calls_clear_changes(tmp_path):
                for line in compare(b, a).splitlines())
 
 
+@pytest.mark.parametrize("game", ["nine", "ten"])
+def test_push_outs_can_be_switched_off(game):
+    # The ball on is shut in behind the others, so the robot would push out.
+    low, last = ("8", "9") if game == "nine" else ("9", "10")
+    start = StartTable(game, 1, False, TableState({"white": (-0.9, 0.0), low: (0.3, 0.0), last: (-0.8, 0.0)}))
+    options = dict(changes={**QUICK, "multi_cushion_shots_to_try": 0}, forgiving=False, replays=10)
+    assert play_table(start, **options).shots[0]["what"] == "push"
+    assert all(s["what"] != "push" for s in play_table(start, push_out=False, **options).shots)
+
+
+def test_a_run_without_push_outs_says_so(tmp_path):
+    off = _write(tmp_path / "off.json", _results([0.5, 0.5]), push_out=False)
+    usual = _write(tmp_path / "usual.json", _results([0.5, 0.5]))
+    assert "push outs switched off" in scorecard(off) and "switched off" not in scorecard(usual)
+    del usual["push_out"]  # saved before the option existed
+    first, second = compare(usual, off).splitlines()[:2]
+    assert "switched off" not in first and "switched off" in second
+
+
 def test_push_outs_are_counted_and_scored_apart(tmp_path):
     plain = _write(tmp_path / "plain.json", _results([0.8, 0.6, 0.4, 0.2]) + _results([0.1, 0.1], "chinese"))
     results = _results([0.8, 0.6, 0.4, 0.2]) + _results([0.1, 0.1], "chinese")

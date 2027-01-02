@@ -72,7 +72,7 @@ def progress_of(shots: list, won: bool, balls: int) -> float:
 
 
 def play_table(start: StartTable, arm: str = "today", changes: dict | None = None, forgiving: bool | None = None,
-               replays: int = REPLAYS) -> PoolResult:
+               replays: int = REPLAYS, push_out: bool = True) -> PoolResult:
     """Play one fixed table to the end. A crash is an ending too (chance 0), so one can't stop the test."""
     from mr147.physics import PhysicsSimulator
     from mr147.pool.clear_chance import ReplayedTable
@@ -93,7 +93,7 @@ def play_table(start: StartTable, arm: str = "today", changes: dict | None = Non
     planner = table.watch_planner(ShotPlanner(physics, settings))
     won = False
     try:
-        report = PoolRobot(table, table, table, planner, start.game).run_from(scratched=start.scratched)
+        report = PoolRobot(table, table, table, planner, start.game, push_out=push_out).run_from(scratched=start.scratched)
         won, ending = report.won, report.note
     except Exception as e:  # noqa: BLE001
         ending = f"error: {type(e).__name__}: {e}"[:200]
@@ -104,13 +104,13 @@ def play_table(start: StartTable, arm: str = "today", changes: dict | None = Non
 
 
 def run(games: list[str], count: int, which: str = "test", arm: str = "today", changes: dict | None = None,
-        forgiving: bool | None = None, workers: int = 1,
+        forgiving: bool | None = None, workers: int = 1, push_out: bool = True,
         on_table: Callable[[PoolResult, int, int], None] | None = None) -> list[PoolResult]:
     # Slowest game first, so the workers finish together.
     starts = [s for game in reversed(games) for s in start_tables(game, which, count)]
     done = []
     with ProcessPoolExecutor(workers) as pool:
-        for job in as_completed([pool.submit(play_table, s, arm, changes, forgiving) for s in starts]):
+        for job in as_completed([pool.submit(play_table, s, arm, changes, forgiving, push_out=push_out) for s in starts]):
             done.append(job.result())
             if on_table:
                 on_table(done[-1], len(done), len(starts))
@@ -187,7 +187,8 @@ def _half_range(values: list[float]) -> float | None:
 
 
 def write_results(path: Path, results: list[PoolResult], *, suite: str, which: str, arm: str, changes: dict | None,
-                  forgiving: bool | None, wall_seconds: float, workers: int, label: str | None = None) -> dict:
+                  forgiving: bool | None, wall_seconds: float, workers: int, label: str | None = None,
+                  push_out: bool = True) -> dict:
     from mr147.benchmark.runner import code_version
 
     code = code_version()
@@ -200,6 +201,7 @@ def write_results(path: Path, results: list[PoolResult], *, suite: str, which: s
     data = {
         "test": "pool", "results_version": RESULTS_VERSION, "standard": STANDARD,
         "label": label or code["branch"], "suite": suite, "tables": which, "arm": arm,
+        "push_out": push_out,
         "planner": {"changes": changes or {}, "forgiving": "as the robot" if forgiving is None else forgiving},
         "simulator": simulator_fingerprint(), "code": code,
         "when": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -217,9 +219,13 @@ def write_results(path: Path, results: list[PoolResult], *, suite: str, which: s
 # ---- the scorecard ---------------------------------------------------------------------------
 
 
+def _push_out_note(data: dict) -> str:
+    return "" if data.get("push_out", True) else ", push outs switched off"
+
+
 def scorecard(data: dict) -> str:
     lines = [f"{data['label']} ({data['code'].get('commit')}): standard {data['standard']}, {data['suite']} suite, "
-             f"{data['tables']} tables, arm: {data['arm']}", ""]
+             f"{data['tables']} tables, arm: {data['arm']}{_push_out_note(data)}", ""]
     lines.append(f"{'':16}{'clears':>13}{'gets through':>14}{'shot success':>14}{'hard shots':>12}{'stuck':>7}{'thinking':>11}")
     for game, s in data["summary"].items():
         clears, through = (f"{s[key]:.1%}" + ("" if s[luck] is None else f" +-{100 * s[luck]:.0f}")
@@ -261,7 +267,7 @@ def differences(a: dict, b: dict) -> list[str]:
 
 def compare(a: dict, b: dict) -> str:
     """Table by table over the tables both runs played. Only a change clear of luck gets a verdict."""
-    lines = [f"A: {a['label']} ({a['code'].get('commit')})", f"B: {b['label']} ({b['code'].get('commit')})"]
+    lines = [f"{name}: {run['label']} ({run['code'].get('commit')}){_push_out_note(run)}" for name, run in (("A", a), ("B", b))]
     lines += [f"WARNING: {note}" for note in differences(a, b)]
     lines += ["", f"{'':30}{'tables':>7}{'A':>8}{'B':>8}{'change (95% range)':>26}  verdict"]
     rows = [{(r["game"], r["seed"]): r for r in run["results"]} for run in (a, b)]
