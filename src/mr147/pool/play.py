@@ -49,6 +49,9 @@ GAMES = {
     "eight": ("8-ball", "eight", "american"),
     "chinese": ("Chinese 8-ball", "chinese", "chinese"),
 }
+# Games that play with PlannerSettings.forgiving when the arm is a little off. The standard
+# test (mr147.benchmark.pool_suite) uses this too, so it always scores what the robot plays.
+FORGIVING_GAMES = ("nine",)
 
 NAMES = {"nine": range(1, 10), "ten": range(1, 11)}  # the balls a game uses, if not all 15
 
@@ -212,7 +215,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"live at {address}  (Ctrl+C to stop)")
         webbrowser.open(address)
     for seed in seeds:
-        forgiving = args.game == "nine" if args.forgiving is None else args.forgiving
+        forgiving = args.game in FORGIVING_GAMES if args.forgiving is None else args.forgiving
         make_settings = PlannerSettings.forgiving if forgiving and not args.perfect_hardware else PlannerSettings
         settings = make_settings(
             uncertainty=Uncertainty(cue_arm=plan_arm, camera_error_m=plan_camera_m), random_seed=seed,

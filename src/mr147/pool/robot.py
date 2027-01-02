@@ -71,6 +71,7 @@ class PoolRobot:
         push_out_if_better_by: float | None = 0.1,
         in_order: bool = False,
         re_aim_break: bool = False,
+        push_out: bool = True,
     ):
         self.vision = vision
         self.cue_arm = cue_arm
@@ -93,6 +94,8 @@ class PoolRobot:
         # this much better odds of potting the ball on and then the ball after (the planner's
         # quick two-ahead estimate, for both). None: only push out when there is no pot at all.
         self.push_out_if_better_by = push_out_if_better_by
+        # False: never push out, always play a shot. The goal is to clear racks this way.
+        self.push_out = push_out
         # 9-ball and 10-ball: run every ball in order (only the ball on may drop; the 9 or 10 last).
         self.in_order = in_order
         # After placing the cue ball for the break, look where it really lies and aim from there.
@@ -128,6 +131,20 @@ class PoolRobot:
             self._carry_on_after_break(scratched)
             note = None
 
+        return self._run_out(note, max_shots, break_result, balls_on_break)
+
+    def run_from(self, scratched: bool = False, max_shots: int = 30) -> RunReport:
+        """Clear a table as a break left it (the robot has not seen the break itself).
+
+        scratched: the cue ball is in hand behind the head string.
+        """
+        self._look(first=True)
+        self.game.on_table = {number_of(str(b)) for b in self.memory.table.positions if b != "white"}
+        self.game.is_break = False
+        self._carry_on_after_break(scratched)
+        return self._run_out(None, max_shots)
+
+    def _run_out(self, note: str | None, max_shots: int, break_result: str = "", balls_on_break: int = 0) -> RunReport:
         while note is None and self.shots < max_shots:
             note = self._play_one_shot()
         report = RunReport(self.balls_potted, self.shots, self.game.winner == 0, note or "shot limit",
@@ -218,7 +235,7 @@ class PoolRobot:
                 plan = self.planner.plan_between(table, eight_ball_goals_by_group(self.game))
             else:
                 plan = self.planner.plan_for(table, goal)
-            if getattr(self.game, "push_out_available", False):
+            if self.push_out and getattr(self.game, "push_out_available", False):
                 if plan is None:
                     return self._push_out(goal)
                 # A hard shot right after the break (a long bank, or a pot that leaves
