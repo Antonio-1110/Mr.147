@@ -440,4 +440,8 @@ games. Tune a planner on `--tables practice`, another 60 per game, and keep the 
 the final score. `--set NAME=VALUE` tries a planner setting without changing code. If the simulator
 itself changed between two runs, `compare` says so: then score the older planner again.
 
+The scorecard also counts push outs (9-ball and 10-ball allow one right after the break), since the
+goal is to clear the rack without one: how many tables used one, the clears with and without, and
+"cleared with no push out", where a table with a push out counts as not cleared.
+
 The planner plays each game with the settings the robot uses (`FORGIVING_GAMES` in `pool/play.py`).
