@@ -120,7 +120,8 @@ def test_push_outs_are_counted_and_scored_apart(tmp_path):
     text = compare(plain, pushed)
     assert ["9-ball", "push", "outs", "used", "4", "0", "2"] in [line.split() for line in text.splitlines()]
     assert "Chinese 8-ball push" not in text
-    assert "0.0%" not in scorecard(plain).split("push outs", 1)[1].splitlines()[1]  # nothing to average: a dash
+    row = scorecard(plain).split("push outs", 1)[1].splitlines()[1]
+    assert row.split() == ["9-ball", "0", "of", "4", "-", "50.0%", "50.0%"]  # none to average: a dash
 
 
 def test_compare_warns_when_more_than_the_planner_changed(tmp_path, monkeypatch):
