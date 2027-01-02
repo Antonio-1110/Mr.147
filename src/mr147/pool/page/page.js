@@ -249,7 +249,6 @@ function panels(s, i) {
   const at = PHASES[i][0], plan = real(s);
   $("caption").textContent = i || s.waiting ? title(s).replace(/(\w)-(?=\w)/g, "$1\u2011") : s.n ? `Shot ${s.n + 1}` : "Break"; $("how").textContent = howPlayed(s, i);
   phaseButtons.forEach((b, k) => { b.disabled = !!s.waiting && k > 0; if (k === i) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current"); });
-  $("thinking").hidden = !(LIVE && s.waiting && !finishedRack);
   showOptions(s, i); showPhoto(s, at); showOutcome(s, i);
   const b = belief(s, at), off = Object.keys(b.map).filter(k => b.truth[k]).map(k => apart(b.map[k], b.truth[k])).sort((x, y) => x - y), look = lookNow(s, at), missed = Object.keys(b.truth).filter(k => !b.map[k]);
   const words = [];
@@ -375,6 +374,7 @@ function tick(now) {
     }
   }
   const moving = paint(seconds);
+  if (LIVE) showWait();
   if (playing || moving) requestAnimationFrame(tick); else running = false;
 }
 function go(n, andPlay) { cur = Math.max(0, Math.min(steps.length - 1, n)); clock = 0; picked = hovered = photo = null; fresh = true; markShot(); if (andPlay !== undefined) setPlaying(andPlay); wake(); }
@@ -396,7 +396,26 @@ if (document.fonts) document.fonts.ready.then(() => { fresh = true; wake(); });
 let finishedRack = false;
 function shown(s) {
   if (s.waiting || s.shown) return;
-  s.shown = true; addShot(s); markShot(); fetch(`/shown?rack=${LIVE}&shots=${s.n + 1}`, {method: "POST"}).catch(() => {});
+  s.shown = true; addShot(s); markShot(); watched = s.n + 1; tellWatched();
+}
+let watched = 0, telling = false;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function tellWatched() {  // the robot waits for this, so keep trying until it has got through
+  if (telling) return;
+  telling = true;
+  for (let told = 0; told < watched;) {
+    const now = watched;
+    try { if (!(await fetch(`/shown?rack=${LIVE}&shots=${now}`, {method: "POST", signal: AbortSignal.timeout(5000)})).ok) throw 0; told = now; } catch { await pause(1000); }
+  }
+  telling = false;
+}
+let waitingSince = 0;
+function showWait() {  // what is going on while there is nothing to play, and for how long
+  const s = step(), on = !finishedRack && !!s && (s.waiting || (s.shown && cur === steps.length - 1 && clock >= s.end)), box = $("thinking");
+  if (!on) { waitingSince = 0; box.hidden = true; return; }
+  waitingSince = waitingSince || performance.now();
+  const seconds = Math.floor((performance.now() - waitingSince) / 1000), text = "Looking at the table and choosing a shot" + (seconds < 5 ? "" : `, ${seconds} s`);
+  box.hidden = false; if (box.textContent !== text) box.textContent = text;
 }
 function goLive() {
   const status = $("result"), again = $("newrack"), say = (text, on) => { if (status.textContent !== text) status.textContent = text; status.classList.toggle("live", !!on); };
@@ -412,7 +431,7 @@ function goLive() {
   (async () => {
     for (;;) {
       let news;
-      try { news = await (await fetch(`/news?rack=${LIVE}&seen=${seen}`)).json(); } catch { say("The simulator has stopped"); await new Promise(r => setTimeout(r, 2000)); continue; }
+      try { news = await (await fetch(`/news?rack=${LIVE}&seen=${seen}`, {signal: AbortSignal.timeout(30000)})).json(); } catch { say("Lost the simulator, trying again"); await pause(2000); continue; }  // the connection can die without a word, as when a laptop slept
       if (news.rack !== LIVE) { location.reload(); return; }
       say("Live", true);
       const joining = seen === 0 && news.events.filter(e => e.kind === "shot").length > 0;  // opened, or reloaded, part way through

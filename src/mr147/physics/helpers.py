@@ -12,8 +12,11 @@ The answers are the same as without helpers, whatever is or isn't asked for ahea
 wasn't is simply simulated on the spot. A plain PhysicsSimulator ignores work_ahead().
 """
 
+import logging
 import multiprocessing
 import os
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 
 from mr147.game_table import GameTable
 from mr147.interfaces.cue_arm import Shot
@@ -85,14 +88,19 @@ class SimulatorWithHelpers(PhysicsSimulator):
         super().__init__(table)
         self.helpers = usual_helpers() if helpers is None else helpers
         self._answers: dict[tuple, ShotResult | ValueError] = {}
-        # They start in the background; the first work_ahead() waits until they are up.
-        self._pool = multiprocessing.get_context("spawn").Pool(
-            self.helpers, _start_helper, (table,)) if self.helpers > 0 else None
+        self._pool: ProcessPoolExecutor | None = None
+        self._start()
+
+    def _start(self) -> None:
+        """They start in the background; the first work_ahead() waits until they are up."""
+        if self.helpers > 0:
+            self._pool = ProcessPoolExecutor(
+                self.helpers, multiprocessing.get_context("spawn"), _start_helper, (self.table,))
+            self._pool.submit(os.getpid)  # the first job starts them all
 
     def close(self) -> None:
         if self._pool is not None:
-            self._pool.terminate()
-            self._pool.join()
+            self._pool.shutdown(cancel_futures=True)
             self._pool = None
 
     def simulate(self, table: TableState, shot: Shot) -> ShotResult:
@@ -125,5 +133,13 @@ class SimulatorWithHelpers(PhysicsSimulator):
         # Small parts, so that no helper is left with all the long shots; this program waits.
         size = max(1, len(jobs) // (4 * self.helpers))
         parts = [pack(jobs[i:i + size]) for i in range(0, len(jobs), size)]
-        for answers in self._pool.imap_unordered(work, parts):
-            self._answers.update(answers)
+        try:
+            for done in as_completed([self._pool.submit(work, part) for part in parts]):
+                self._answers.update(done.result())
+        except BrokenProcessPool:
+            # One was killed, most likely because the computer ran out of memory. What is missing
+            # is simulated on the spot; fewer helpers next time.
+            self.close()
+            self.helpers //= 2
+            logging.warning("a helper program was killed: carrying on with %d", self.helpers)
+            self._start()

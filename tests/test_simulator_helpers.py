@@ -1,9 +1,11 @@
 """Helpers make planning faster; they must never change what is chosen."""
 
 import random
+import threading
 
 import pytest
 
+from mr147.interfaces.cue_arm import Shot
 from mr147.physics import PhysicsSimulator, SimulatorWithHelpers
 from mr147.pool.break_shot import BreakPlanner, BreakSettings
 from mr147.pool.nine_ball import NineBallGame
@@ -54,3 +56,22 @@ def test_nearly_everything_is_ready_when_the_planner_asks(physics, monkeypatch):
     monkeypatch.setattr(PhysicsSimulator, "simulate", lambda self, *a: missed.append(1) or plain(self, *a))
     ShotPlanner(fast, PlannerSettings.forgiving(uncertainty=ERROR)).plan_for(TABLE, goal())
     assert len(asked) > 500 and len(missed) < 0.1 * len(asked)
+
+
+def test_a_killed_helper_does_not_stop_the_planning():
+    """As when the computer runs out of memory. It used to wait for that helper's answers for ever."""
+    fast = SimulatorWithHelpers(POOL_TABLE, helpers=2)
+    shots = [(TABLE, Shot(a, 1.5)) for a in range(40)]
+    fast.work_ahead(shots[:8])
+    threading.Timer(0.05, next(iter(fast._pool._processes.values())).kill).start()
+    for _ in range(50):
+        fast._answers.clear()
+        fast.work_ahead(shots)
+        if fast.helpers == 1:
+            break
+    assert fast.helpers == 1
+    assert fast.simulate(*shots[3]) == PhysicsSimulator(POOL_TABLE).simulate(*shots[3])
+    fast._answers.clear()
+    fast.work_ahead(shots)
+    assert len(fast._answers) == 40
+    fast.close()
