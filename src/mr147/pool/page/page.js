@@ -369,9 +369,9 @@ if (!LIVE) steps.forEach(addShot);
 let running = false;
 function wake() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(tick); } }
 function tick(now) {
-  const seconds = Math.min(0.1, Math.max(0, now - last) / 1000); last = now;
+  const passed = Math.max(0, now - last) / 1000, seconds = Math.min(0.1, passed); last = now;
   if (playing && step()) {
-    clock += seconds * speed;
+    clock += Math.min(0.5, passed) * speed;  // keeps time down to 2 pictures a second; a hidden tab stands still
     if (clock > step().end) {
       if (LIVE) { shown(step()); clock = step().end; if (cur < steps.length - 1) go(cur + 1); }  // wait for the robot
       else if (cur < steps.length - 1) go(cur + 1); else { clock = step().end; setPlaying(false); }
