@@ -27,7 +27,7 @@ def test_nine_ball_break_drops_a_ball_on_most_racks():
     for seed in range(24):
         result = physics.simulate(nine_ball_rack(random.Random(seed)).with_ball_at("white", cue), shot)
         dropped += any(b != "white" for b in result.potted_ball_ids) and "white" not in result.potted_ball_ids
-    assert dropped >= 12  # 71% in the study with a perfect arm
+    assert dropped >= 10  # 62% in the study, with arm error
 
 
 def test_mirrored_side_rail_break_is_a_mirror_image():

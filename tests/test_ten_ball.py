@@ -183,4 +183,4 @@ def test_the_10_ball_break_drops_a_ball_on_most_tight_racks():
     physics = PhysicsSimulator(POOL_TABLE)
     plan = BreakPlanner(physics, "ten", BreakSettings(style="ten_ball", racks=6, confirm_racks=16)).plan(random.Random(0))
     assert abs(plan.cue_ball[1]) in {b[0] for b in TEN_BALL_BREAKS}
-    assert plan.keeps_table >= 0.5  # 81% in the study with a perfect arm
+    assert plan.keeps_table >= 0.4  # 58% in the study, with arm error

@@ -155,18 +155,18 @@ class PoolRobot:
     def _re_aim(self, plan):
         """The planned break, aimed again at the head ball from where the cue ball is seen to lie."""
         head_ball = self.break_planner.head_ball
-        look_down = getattr(self.vision, "look_while_getting_down", None)
-        if look_down is not None:
-            frame = look_down(plan.cue_ball, plan.shot.direction_deg)
-        else:
-            frame = self.vision.request_better_view(
-                ViewRequest(("lining up the break",), (plan.cue_ball, head_ball), tuple(self.memory.in_play() or ())))
 
-        def seen(name: str, expected: Position) -> Position:
+        def seen(frame: DetectionFrame, name: str, expected: Position) -> Position:
             near = [d.position for d in frame.detections if str(d.colour) == name and distance(d.position, expected) < 0.03]
             return min(near, key=lambda p: distance(p, expected), default=expected)
 
-        return self.break_planner.aim_again(plan, seen("white", plan.cue_ball), seen("1", head_ball))
+        # A whole new look: the cue ball was moved by hand since the last one, and the pictures
+        # while getting down only sharpen balls that are already known to be there.
+        frame = self.vision.observe(in_play=self.memory.in_play())
+        look_down = getattr(self.vision, "look_while_getting_down", None)
+        if look_down is not None:
+            frame = look_down(seen(frame, "white", plan.cue_ball), plan.shot.direction_deg)
+        return self.break_planner.aim_again(plan, seen(frame, "white", plan.cue_ball), seen(frame, "1", head_ball))
 
     def _carry_on_after_break(self, scratched: bool) -> None:
         """Forget the break's foul or miss: the robot plays on, and may push out as after a legal break."""

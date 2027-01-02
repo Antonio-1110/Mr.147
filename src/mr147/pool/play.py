@@ -35,7 +35,7 @@ from mr147.physics import PhysicsSimulator, SimulatorWithHelpers
 from mr147.physics.helpers import usual_helpers
 from mr147.pool.break_repeat import RACK_ORDER_SEED
 from mr147.pool.break_shot import GAMES as RULES
-from mr147.pool.break_shot import TEMPLATE_GAP, BreakPlanner, BreakSettings
+from mr147.pool.break_shot import LOOSEST_MIDDLE_POCKET_RACK, TEMPLATE_GAP, BreakPlanner, BreakSettings
 from mr147.pool.chinese_eight_ball import BREAK_POINTS_NEEDED, break_points
 from mr147.pool.robot import PoolRobot
 from mr147.pool.simulated_table import SimulatedPoolTable
@@ -134,22 +134,24 @@ def main(argv: list[str] | None = None) -> None:
                              "combination; the break itself is not limited)")
     parser.add_argument("--side-rail-break", action="store_true",
                         help="break from beside a long rail to drop the wing ball (drops a ball about half "
-                             "the time on a hand rack; the default centre break about 64%%)")
-    parser.add_argument("--middle-pocket-break", action="store_true",
-                        help="9-ball: rack with the 9 on the foot spot and break from the side to send the 1 into the "
-                             "middle pocket on the other side (78-93%% with 0.01-0.03 mm between racked balls; needs "
-                             "such a rack, so it changes the default --rack-gap to 0.00003). The cue ball is put down "
-                             "a little off (--place-error-mm) and the robot looks and re-aims")
+                             "the time on a hand rack; the centre break about 62%%)")
+    parser.add_argument("--middle-pocket-break", action=argparse.BooleanOptionalAction, default=None,
+                        help="9-ball and 10-ball: break from the side to send the 1 into the middle pocket on the other "
+                             "side (9-ball racks with the 9 on the foot spot). Needs a tight rack, so it is the default "
+                             "unless --rack-gap is over 0.00005 or another break is asked for. The cue ball is put down "
+                             "a little off (--place-error-mm) and the robot looks and re-aims. --no-middle-pocket-break: "
+                             "a hand rack and the break for loose racks")
     parser.add_argument("--place-error-mm", type=float, default=None,
                         help="how far off the cue ball is put down for the break (1 sd); the robot then re-aims. "
-                             "Default 2 with --middle-pocket-break, else 0")
+                             "Default 2 with the middle pocket break, else 0")
     parser.add_argument("--display-break", action="store_true",
                         help="display mode: the rack is set up in the same order every time and the robot plays "
                              "the same break (break_shot.DISPLAY_BREAK) with no search, which only repeats with "
                              "--rack-gap 0.00003 (every ball touching); prints whether racks were "
                              "cleared with the same shots")
     parser.add_argument("--rack-gap", type=float, default=None,
-                        help="metres between racked balls (0.0005 = a hand rack, the default; 0.0001 = a racking template, 0.00003 = balls touching)")
+                        help="metres between racked balls (0.00003 = balls touching, the default with the middle pocket break; "
+                             "0.0005 = a hand rack, the default otherwise)")
     parser.add_argument("--show-plans", type=Path,
                         help="write a web page of every shot considered (.html; one page per rack with --racks)")
     parser.add_argument("--sharp", action=argparse.BooleanOptionalAction, default=True,
@@ -165,10 +167,14 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--body needs --replay or --live, and can't be combined with --show-plans")
     if args.side_rail_break and args.game != "nine":
         parser.error("--side-rail-break is a 9-ball break")
-    if args.middle_pocket_break and args.game != "nine":
-        parser.error("--middle-pocket-break is a 9-ball break")
-    if args.middle_pocket_break and (args.side_rail_break or args.display_break or args.safe_break):
+    other_break = args.side_rail_break or args.display_break or args.safe_break
+    if args.middle_pocket_break and args.game not in ("nine", "ten"):
+        parser.error("--middle-pocket-break is for 9-ball and 10-ball")
+    if args.middle_pocket_break and other_break:
         parser.error("--middle-pocket-break is already a choice of break: drop the other break option")
+    if args.middle_pocket_break is None:
+        args.middle_pocket_break = (args.game in ("nine", "ten") and not other_break
+                                    and (args.rack_gap is None or args.rack_gap <= LOOSEST_MIDDLE_POCKET_RACK))
     if args.rack_gap is None:
         args.rack_gap = TEMPLATE_GAP if args.middle_pocket_break else 0.0005
     logging.basicConfig(level=logging.INFO if args.racks == 1 else logging.WARNING, format="%(message)s")
@@ -237,7 +243,7 @@ def main(argv: list[str] | None = None) -> None:
         if not args.banks:
             settings.banks_to_try = settings.kicks_to_try = 0
         order = random.Random(RACK_ORDER_SEED) if args.display_break and rules == "nine" else None
-        rack_options = {"order": order} if order else {"nine_on_spot": True} if args.middle_pocket_break else {}
+        rack_options = {"order": order} if order else {"nine_on_spot": True} if args.middle_pocket_break and rules == "nine" else {}
         start = rack(random.Random(seed), args.rack_gap, **rack_options)
         table = SimulatedPoolTable(
             start, physics, cue_arm_error=arm, camera_error_m=camera_m, random_seed=seed,
@@ -276,7 +282,9 @@ def main(argv: list[str] | None = None) -> None:
         elif args.display_break:
             break_settings = BreakSettings(style="display")
         elif args.middle_pocket_break:
-            break_settings = BreakSettings(aim_for="drop", style="middle_pocket", nine_on_spot=True, rack_gap=args.rack_gap)
+            nine = rules == "nine"
+            break_settings = BreakSettings(aim_for="drop", style="middle_pocket" if nine else "ten_middle_pocket",
+                                           nine_on_spot=nine, rack_gap=args.rack_gap)
         elif args.side_rail_break:
             break_settings = BreakSettings(aim_for="drop", style="side_rail")
         elif rules in ("nine", "ten") and not args.safe_break:
