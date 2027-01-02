@@ -95,11 +95,33 @@ def test_compare_pairs_the_tables_and_only_calls_clear_changes(tmp_path):
     b = _write(tmp_path / "b.json", _results([c + d for c, d in zip(low, (0.1, 0.09, 0.1, 0.11, 0.1, 0.1))])
                + _results([c + d for c, d in zip(low, (0.3, -0.3, 0.1, -0.1, 0.1, 0.0))], "ten")
                + _results(low, "chinese"))
-    nine, ten, chinese = compare(a, b).splitlines()[-6::2]
+    nine, ten, chinese = (next(line for line in compare(a, b).splitlines() if line.startswith(f"{game} clears"))
+                          for game in ("9-ball", "10-ball", "Chinese 8-ball"))
     assert nine.startswith("9-ball") and "+10.0" in nine and nine.endswith("better, more than luck")
     assert ten.startswith("10-ball") and ten.endswith("within luck)")
     assert chinese.startswith("Chinese 8-ball") and chinese.endswith("same on every table")
-    assert compare(b, a).splitlines()[-6].endswith("worse, more than luck")
+    assert any(line.startswith("9-ball clears") and line.endswith("worse, more than luck")
+               for line in compare(b, a).splitlines())
+
+
+def test_push_outs_are_counted_and_scored_apart(tmp_path):
+    plain = _write(tmp_path / "plain.json", _results([0.8, 0.6, 0.4, 0.2]) + _results([0.1, 0.1], "chinese"))
+    results = _results([0.8, 0.6, 0.4, 0.2]) + _results([0.1, 0.1], "chinese")
+    for r in results[:2]:
+        r.shots.insert(0, dict(what="push", chance=1.0, expected=1.0, thinking=1.0))
+    pushed = _write(tmp_path / "pushed.json", results)
+    assert pushed["summary"]["nine"]["push_outs"] == pytest.approx(
+        {"tables": 2, "clears_with": 0.7, "clears_without": 0.3, "clears_no_push": 0.15})
+    assert plain["summary"]["nine"]["push_outs"]["clears_with"] is None
+    del pushed["summary"]["nine"]["push_outs"]  # a file saved before push outs were reported
+    nine, chinese = scorecard(pushed).split("push outs", 1)[1].splitlines()[1:3]
+    assert nine.split() == ["9-ball", "2", "of", "4", "70.0%", "30.0%", "15.0%"]
+    assert chinese.endswith("not allowed")
+    text = compare(plain, pushed)
+    assert ["9-ball", "push", "outs", "used", "4", "0", "2"] in [line.split() for line in text.splitlines()]
+    assert "Chinese 8-ball push" not in text
+    row = scorecard(plain).split("push outs", 1)[1].splitlines()[1]
+    assert row.split() == ["9-ball", "0", "of", "4", "-", "50.0%", "50.0%"]  # none to average: a dash
 
 
 def test_compare_warns_when_more_than_the_planner_changed(tmp_path, monkeypatch):

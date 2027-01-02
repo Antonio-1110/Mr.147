@@ -13,7 +13,8 @@ The score is the chance of clearing the table from after the break (see pool.cle
 chosen shot is replayed 100 times, and the shares that did their job are multiplied. That has
 far less luck in it than counting cleared tables. Next to it stands the share of the table the
 robot gets through before its first failure: where clears are close to 0 (Chinese 8-ball with
-today's arm), only that one can tell a better planner from a worse one. The planner plays with the settings the robot
+today's arm), only that one can tell a better planner from a worse one. Push outs are counted too, because the
+goal is to clear the rack without one. The planner plays with the settings the robot
 uses for that game; --set and --forgiving change them, and the results file says so.
 """
 
@@ -43,6 +44,7 @@ ARMS = {
 }
 SUITES = {"quick": 20, "full": 60}  # tables per game
 RESULTS_VERSION = 1
+PUSH_OUT_GAMES = ("nine", "ten")  # right after the break; heyball rules have no push out
 
 
 @dataclass
@@ -154,8 +156,28 @@ def game_summary(results: list[dict]) -> dict:
         "hard_shots": sum(s["chance"] < 0.8 for s in shots) / n,
         "stuck": sum(r["chance"] == 0 for r in results),
         "crashes": sum(r["ending"].startswith("error") for r in results),
+        "push_outs": push_outs(results),
         "thinking": statistics.fmean(thinking),
         "thinking_p90": thinking[int(0.9 * (len(thinking) - 1))],
+    }
+
+
+def pushed_out(result: dict) -> bool:
+    return any(s["what"] == "push" for s in result["shots"])
+
+
+def push_outs(results: list[dict]) -> dict:
+    """How often the robot pushed out after the break, and the clears with and without.
+
+    Worked out from the shots, so it also works on results saved before push outs were reported.
+    """
+    with_one = [r["chance"] for r in results if pushed_out(r)]
+    without = [r["chance"] for r in results if not pushed_out(r)]
+    return {
+        "tables": len(with_one),
+        "clears_with": statistics.fmean(with_one) if with_one else None,
+        "clears_without": statistics.fmean(without) if without else None,
+        "clears_no_push": sum(without) / len(results),  # over all tables: one with a push out counts as not cleared
     }
 
 
@@ -207,6 +229,19 @@ def scorecard(data: dict) -> str:
     lines += ["", "clears: average chance of clearing a table from after the break, with its 95% range",
               "gets through: share of the balls it has to pot that go down before the first failure, on average",
               "hard shots: under 80% to do their job; stuck: tables it had no chance of clearing (no shot left, or one that never works)"]
+    lines += ["", f"{'push outs':16}{'used':>13}{'clears with':>14}{'without':>14}{'cleared with no push out':>27}"]
+    for game in data["summary"]:
+        if game not in PUSH_OUT_GAMES:
+            lines.append(f"{POOL_GAMES[game][0]:16}{'not allowed':>13}")
+            continue
+        rows = [r for r in data["results"] if r["game"] == game]
+        p = push_outs(rows)
+        used = f"{p['tables']} of {len(rows)}"
+        with_one, without = ("-" if p[k] is None else f"{p[k]:.1%}" for k in ("clears_with", "clears_without"))
+        lines.append(f"{POOL_GAMES[game][0]:16}{used:>13}{with_one:>14}{without:>14}{p['clears_no_push']:>27.1%}")
+    lines += ["", "clears with / without: on the tables where the robot did / did not push out. Different tables, so the",
+              "gap is not what a push out is worth",
+              "cleared with no push out: over all tables, a table with a push out counting as not cleared (the goal: 100%)"]
     crashes = sum(s["crashes"] for s in data["summary"].values())
     if crashes:
         lines.append(f"WARNING: {crashes} tables crashed and count as 0; see \"ending\" in the results file")
@@ -236,6 +271,12 @@ def compare(a: dict, b: dict) -> str:
             before, after = ([run[k][key] for k in both] for run in rows)
             lines.append(f"{POOL_GAMES[game][0] + ' ' + name:30}{len(both):>7}{statistics.fmean(before):>8.1%}"
                          f"{statistics.fmean(after):>8.1%}{_verdict(before, after)}")
+        if both and game in PUSH_OUT_GAMES:
+            before, after = ([0.0 if pushed_out(run[k]) else run[k]["chance"] for k in both] for run in rows)
+            lines.append(f"{POOL_GAMES[game][0] + ' clears, no push out':30}{len(both):>7}{statistics.fmean(before):>8.1%}"
+                         f"{statistics.fmean(after):>8.1%}{_verdict(before, after)}")
+            used = [sum(pushed_out(run[k]) for k in both) for run in rows]
+            lines.append(f"{POOL_GAMES[game][0] + ' push outs used':30}{len(both):>7}{used[0]:>8}{used[1]:>8}")
     return "\n".join(lines)
 
 

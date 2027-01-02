@@ -51,6 +51,11 @@ with the planner as the robot plays. Compare a change against it:
 | 10-ball | 41.0% +-7 | 59.9% +-6 | 91.6% | 7 of 60 |
 | Chinese 8-ball | 2.4% +-1 | 37.4% +-3 | 65.4% | 20 of 60 |
 
+| Push outs | tables that used one | clears with one | clears without | cleared with no push out |
+|---|---|---|---|---|
+| 9-ball | 31 of 60 | 68.3% | 69.6% | 33.7% |
+| 10-ball | 27 of 60 | 45.8% | 37.1% | 20.4% |
+
 It took 11 minutes on 4 cores. When the planner on main gets better, record a new baseline.
 
 `pool-fine-tuning.json` (9-ball) and `pool-fine-tuning-ten.json` (10-ball): after the planner started to
