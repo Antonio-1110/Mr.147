@@ -421,3 +421,35 @@ with uncommitted changes.
 
 Never change a kind of table or a suite once results exist for it: old results
 would stop being comparable. Add a new kind or suite instead.
+
+### The standard pool test
+
+One command scores the planner on 9-ball, 10-ball and Chinese 8-ball and prints a scorecard:
+
+    uv run mr147-bench pool --out benchmarks/my-change.json
+    uv run mr147-bench compare benchmarks/pool-baseline.json benchmarks/my-change.json
+    uv run mr147-bench pool-branches main my-branch       # both branches, side by side
+
+The score is the chance of clearing the table from after the break (how `pool.clear_chance`
+works it out is explained there). Next to it stands how much of the table the robot gets through
+before its first failure, which still moves where clears are near 0. Everything except the planner is fixed, so scores from
+different days compare:
+
+| Fixed | To |
+|---|---|
+| Tables | 60 per game, saved as the break left them (`benchmark/pool_tables.json`) |
+| Arm error | 0.03 deg of aim, 2% of speed, 0.01 ball radii of tip (`--arm tough`: 0.044 deg) |
+| Ball positions | 0.5 mm off |
+| Pockets | American 115.9 / 128.6 mm; Chinese 85 / 90 mm (a guess until a real table is measured) |
+
+`--suite quick` plays the first 20 tables of each game, for a first look; `--games nine ten` picks
+games. Tune a planner on `--tables practice`, another 60 per game, and keep the test tables for
+the final score. `--set NAME=VALUE` tries a planner setting without changing code. If the simulator
+itself changed between two runs, `compare` says so: then score the older planner again.
+
+The scorecard also counts push outs (9-ball and 10-ball allow one right after the break), since the
+goal is to clear the rack without one: how many tables used one, the clears with and without, and
+"cleared with no push out", where a table with a push out counts as not cleared. `--no-push-out` plays
+the same tables with push outs switched off, which measures that goal directly.
+
+The planner plays each game with the settings the robot uses (`FORGIVING_GAMES` in `pool/play.py`).
