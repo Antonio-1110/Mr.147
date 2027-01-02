@@ -53,6 +53,6 @@ with the planner as the robot plays. Compare a change against it:
 
 It took 11 minutes on 4 cores. When the planner on main gets better, record a new baseline.
 
-`pool-fine-tuning.json`: 9-ball only, after the planner started to fine-tune its best shots (2027-01-01).
-83.7% clears. It uses a newer simulator than `pool-baseline.json` (balls no longer roll through what they
-start out touching), so `compare` warns: main's planner on that simulator gets 70.7%, not 68.9%.
+`pool-fine-tuning.json` (9-ball) and `pool-fine-tuning-ten.json` (10-ball): after the planner started to
+fine-tune its best shots (2027-01-01). 83.7% and 68.9% clears. They use a newer simulator than `pool-baseline.json` (balls no longer roll through what they
+start out touching), so `compare` warns: main's planner on that simulator gets 70.7% at 9-ball, not 68.9%.
