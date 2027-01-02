@@ -443,6 +443,7 @@ itself changed between two runs, `compare` says so: then score the older planner
 
 The scorecard also counts push outs (9-ball and 10-ball allow one right after the break), since the
 goal is to clear the rack without one: how many tables used one, the clears with and without, and
-"cleared with no push out", where a table with a push out counts as not cleared.
+"cleared with no push out", where a table with a push out counts as not cleared. `--no-push-out` plays
+the same tables with push outs switched off, which measures that goal directly.
 
 The planner plays each game with the settings the robot uses (`FORGIVING_GAMES` in `pool/play.py`).
