@@ -108,24 +108,30 @@ TEN_BALL_BREAKS: tuple[tuple[float, float, float, float], ...] = (
 
 # 9-ball, the professionals' cut break: 9 on the foot spot, cue ball off to one side, a cut on the
 # 1 that sends it across into the middle pocket on the other side. A little backspin keeps the
-# cue ball up. 2026-12-29 study, 300-500 racks per gap that it was not chosen on, today's arm, cue
+# cue ball up. 2027-01-02 study, 500 racks per gap that it was not chosen on, today's arm, cue
 # ball placed 2 mm off and the shot re-aimed at where it lies (BreakPlanner.aim_again):
-#   gap between balls (mm)    0    0.01  0.02  0.03  0.04  0.05  0.1  0.5
-#   1 in that middle pocket   69%  90%   93%   78%   60%   43%   20%  8%
-#   some ball drops, no foul  81%  93%   94%   88%   76%   69%   53%  33%
-# Only for a template rack. Speed: 6.5 m/s of cue sends the cue ball off at 9.7 m/s (22 mph). At
-# 7.5 (11.2 m/s, 25 mph) the 1 goes in as often on gaps of 0.01-0.03 mm but the cue ball
-# scratches twice as often (6% against 3%); under 6 the rack opens less, at 3-4 the 1 misses more.
+#   gap between balls (mm)         0    0.01  0.02  0.03  0.04  0.05  0.1
+#   1 in that pocket, no scratch   64%  90%   94%   79%   62%   49%   22%
+#   some ball drops, no foul       78%  95%   95%   89%   77%   71%   59%
+# Only for a template rack. Speed against other speeds, the same 3200 racks with gaps of 0.01-0.04 mm:
+#   speed m/s (cue)                6.5   6.0   4.5 (re-tuned: 0.567, 0.327, -0.17)
+#   cue ball drops                 5.2%  2.8%  0.8%
+#   1 in that middle pocket        85%   83%   77%
+#   leaves a ball to pot           66%   65%   63%
+#   racked balls that never moved  0.6   0.9   1.4
+#   cleared, 120 whole racks       68    74    77   (too few to tell them apart)
 MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.45, 0.55, 6.5, -0.12),
+    (0.45, 0.55, 6.0, -0.12),
 )
 # 10-ball, the same idea with the 1 on the foot spot. The 1 has 10 cm further to go than in 9-ball,
-# so it misses more. 2027-01-02 study, 400 unseen racks per gap, aimed again as above:
-#   gap between balls (mm)    0    0.01  0.02  0.03  0.04  0.05  0.1
-#   1 in that middle pocket   74%  82%   67%   48%   27%   24%   6%
-#   some ball drops, no foul  79%  88%   83%   62%   58%   56%   44%
+# so it misses more. The cue ball's place matters more than the speed here: from 0.49 m out it
+# dropped on 3.1%, from here on 1.9%, and at 6.5 m/s on 1.1% but then the 1 goes in less often
+# (31% against 42% at 0.03 mm). Same study, 500 unseen racks per gap:
+#   gap between balls (mm)         0    0.01  0.02  0.03  0.04  0.05  0.1
+#   1 in that pocket, no scratch   76%  81%   69%   46%   27%   21%   10%
+#   some ball drops, no foul       82%  87%   88%   71%   58%   52%   48%
 TEN_BALL_MIDDLE_POCKET_BREAKS: tuple[tuple[float, float, float, float], ...] = (
-    (0.49, 0.365, 7.0, 0.11),
+    (0.329, 0.584, 7.0, 0.11),
 )
 # Racks looser than this are broken with NINE_BALL_BREAKS or TEN_BALL_BREAKS instead (pool.play).
 LOOSEST_MIDDLE_POCKET_RACK = 0.00005  # metres

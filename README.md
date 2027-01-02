@@ -302,14 +302,17 @@ the last line of the summary counts the racks that also hold up under match rule
 side and cuts the 1 across into the middle pocket on the other side. 9-ball racks with the 9 on
 the foot spot, as many professional events do. The cue ball is put down about 2 mm off, so the
 robot looks again and re-aims. It hits at a normal break speed (the cue ball leaves at about
-10 m/s, 22-23 mph; professionals do 25-30 mph). How often the 1 goes in, with today's arm error:
+9-10 m/s, 20-23 mph; professionals do 25-30 mph). How often the 1 goes in, with today's arm error:
 
 | Gap between racked balls | 9-ball | 10-ball |
 |---|---|---|
-| 0.01 mm | 90% | 82% |
-| 0.02 mm | 93% | 67% |
-| 0.03 mm (the default rack) | 78% | 48% |
-| 0.05 mm | 43% | 24% |
+| 0.01 mm | 90% | 81% |
+| 0.02 mm | 94% | 69% |
+| 0.03 mm (the default rack) | 79% | 46% |
+| 0.05 mm | 49% | 21% |
+
+The cue ball drops on about 3% of 9-ball breaks and 2% of 10-ball breaks. Hitting harder drops it
+more often; hitting much softer leaves more of the rack where it was.
 
 On a looser rack (`--rack-gap 0.0005` is a hand rack) the 1 hardly ever gets there, so the robot
 breaks from the middle to drop any ball: 62% in 9-ball, 58% in 10-ball.

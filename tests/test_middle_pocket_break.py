@@ -35,7 +35,7 @@ def test_the_1_goes_in_the_middle_pocket_on_most_tight_racks():
     for side in (1, -1):  # from either side of the table
         cand = Candidate(HEAD_STRING_X - 0.03, side * y, side * hit, speed, height, nine_on_spot=True)
         trials = [play_one(physics, cand, seed, TEMPLATE_GAP, arm, 0.002, sight_error=0.0003) for seed in range(30)]
-        assert sum(t.one_in_middle for t in trials) >= 20  # 78% in the study
+        assert sum(t.one_in_middle for t in trials) >= 20  # 79% in the study
         assert sum(t.legal_pot for t in trials) >= 22  # 88%
         other_side = "lc" if side > 0 else "rc"
         assert all(dict(zip(t.potted, t.pockets))["1"] == other_side for t in trials if t.one_in_middle)
