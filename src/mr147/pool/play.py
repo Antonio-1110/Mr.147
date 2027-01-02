@@ -73,7 +73,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--pockets", metavar="CORNER,MIDDLE",
                         help="pocket openings in mm (gap between the jaws), e.g. 85,90 for a measured hall table; "
                              "default: the table kind's own")
-    parser.add_argument("--seed", type=int, default=0, help="which rack to play (first one, with --racks)")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="which rack to play (first one, with --racks); default 0, or any rack with --live")
     parser.add_argument("--racks", type=int, default=1, help="play this many racks and print a summary")
     parser.add_argument("--aim-error-deg", type=float, default=0.03, help="cue arm aim error (1 sd)")
     parser.add_argument("--speed-error-pct", type=float, default=2.0, help="cue arm speed error (1 sd)")
@@ -153,6 +154,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="head camera: one look, then pictures while getting down, positions read off the "
                              "picture's edges (default); --no-sharp: looks from both ends, positions from the boxes")
     args = parser.parse_args(argv)
+    if args.seed is None:  # live: not the same rack after every restart
+        args.seed = random.randrange(1_000_000) if args.live else 0
     if args.live:
         if args.replay or args.show_plans or args.racks > 1:
             parser.error("--live plays rack after rack by itself: leave out --replay, --show-plans and --racks")
@@ -292,6 +295,10 @@ def main(argv: list[str] | None = None) -> None:
             report = robot.run_rack(rng=random.Random(seed))
         except Exception as stop:
             if show and isinstance(stop, NewRackAsked):
+                continue
+            if show:  # say so on the page, and stay up for the next rack
+                logging.exception("rack %d went wrong", seed)
+                show.finish("Something went wrong in the simulator. Press New rack to go on")
                 continue
             raise
         finally:
